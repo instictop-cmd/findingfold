@@ -1,0 +1,14 @@
+{
+  "name": "open-margin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A workspace for collaborative, reproducible research.",
+  "engines": {"node": ">=24.0.0 <26"},
+  "scripts": {
+    "start": "node server.mjs",
+    "demo": "node scripts/demo.mjs",
+    "test": "node --test",
+    "check": "node scripts/check.mjs"
+  }
+}

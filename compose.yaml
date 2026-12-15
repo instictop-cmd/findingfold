@@ -1,0 +1,47 @@
+name: open-margin
+services:
+  app:
+    build: .
+    environment:
+      APP_ORIGIN: "https://${DOMAIN:?Set DOMAIN in .env to a hostname without scheme or path}"
+      SETUP_KEY: "${SETUP_KEY:?Set a random SETUP_KEY in .env}"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 40s
+    volumes:
+      - workspace:/var/lib/open-margin
+    networks: [private]
+
+  caddy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      DOMAIN: "${DOMAIN:?Set DOMAIN in .env}"
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - proxy_config:/config
+    networks: [private, edge]
+
+volumes:
+  workspace:
+    name: "${DATA_VOLUME:?Set DATA_VOLUME to a dedicated local volume name}"
+  certificates:
+  proxy_config:
+
+networks:
+  private:
+    internal: true
+  edge:

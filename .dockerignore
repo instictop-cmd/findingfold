@@ -1,0 +1,11 @@
+# Explicit allowlist. Never send .env, dev databases, uploads or tests.
+**
+!server.mjs
+!auth.mjs
+!research.mjs
+!public/
+!public/**
+!scripts/
+scripts/**
+!scripts/backup.mjs
+!scripts/reset-password.mjs

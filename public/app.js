@@ -1,0 +1,1207 @@
+/* Open Margin • browser client. All values from people and the API are text, never HTML. */
+const main = document.querySelector('#main')
+const header = document.querySelector('#header')
+const dialog = document.querySelector('#dialog')
+const notice = document.querySelector('#notice')
+const svgNS = 'http://www.w3.org/2000/svg'
+const stages = {question:'Question', researching:'Researching', writing:'Writing', review:'Review', published:'Published'}
+const tabs = {
+  overview:['Overview','grid'], notebook:['Notebook','book'], evidence:['Evidence','link'],
+  discussion:['Discussion','chat'], tasks:['Tasks','check'], people:['People','people'], releases:['Releases','globe']
+}
+const state = {user:null, setupRequired:false, serial:0, next:null}
+const enc = encodeURIComponent
+const dateFormat = new Intl.DateTimeFormat('en', {day:'numeric', month:'short', year:'numeric'})
+const timestamp = new Intl.DateTimeFormat('en', {day:'numeric', month:'short', year:'numeric', hour:'numeric', minute:'2-digit'})
+
+function make(node, attrs, children) {
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value == null || value === false) continue
+    if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2), value)
+    else node.setAttribute(key, value === true ? '' : String(value))
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child != null && child !== false) node.append(child instanceof Node ? child : String(child))
+  }
+  return node
+}
+const h = (tag, attrs, ...kids) => make(document.createElement(tag), attrs, kids)
+const s = (tag, attrs, ...kids) => make(document.createElementNS(svgNS, tag), attrs, kids)
+const div = (cls,...kids) => h('div', {class:cls}, ...kids)
+const span = (cls,...kids) => h('span', {class:cls}, ...kids)
+const p = (cls,...kids) => h('p', {class:cls}, ...kids)
+const heading = (n,...kids) => h('h'+n, {}, ...kids)
+const link = (href,cls,...kids) => h('a',{href,class:cls},...kids)
+const btn = (text, fn, cls='btn', iconName='') => h('button',{type:'button',class:cls,onclick:fn}, iconName && icon(iconName), text)
+const pill = text => span('pill', text)
+const kicker = (...kids) => p('kicker', ...kids)
+const count = (n, noun, plural=noun+'s') => n+' '+(n === 1 ? noun : plural)
+const routeProject = (id, tab='overview', child='') => '#/projects/'+enc(id)+'/'+tab+(child ? '/'+enc(child) : '')
+const routeRelease = id => '#/release/'+enc(id)
+const apiProject = id => '/api/projects/'+enc(id)
+const byline = obj => [obj.author?.name || (typeof obj.author === 'string' && obj.author), date(obj.updatedAt || obj.createdAt || obj.publishedAt)].filter(Boolean).join(' · ')
+function date(value, withTime=false) {
+  if (!value || Number.isNaN(new Date(value).getTime())) return ''
+  return (withTime ? timestamp : dateFormat).format(new Date(value))
+}
+function initials(name='') {
+  return name.trim().split(/\s+/u).slice(0,2).map(part=> Array.from(part)[0] || '').join('').toUpperCase()
+}
+const paths = {
+  plus:'M12 5v14M5 12h14', close:'M6 6l12 12M6 18L18 6',
+  right:'M4 12h16m-6-6 6 6-6 6', left:'M20 12H4m6-6-6 6 6 6', upRight:'M5 19 19 5M6 5h13v13',
+  search:'M17 10a7 7 0 1 0-14 0 7 7 0 0 0 14 0Zm-2 5 6 6',
+  book:'M12 6c-3-2-6-2-10-2v15c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2Zm0 0v15',
+  page:'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8m-8 4h6',
+  globe:'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0ZM3 12h18M12 3c-5 4-5 14 0 18 5-4 5-14 0-18Z',
+  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  people:'M13 8a4 4 0 1 0-8 0 4 4 0 0 0 8 0ZM2 20a7 6 0 0 1 14 0M16 4a4 4 0 0 1 0 8M17 14a6 6 0 0 1 5 6',
+  link:'M9 15l6-6M8 11l-2 2a4 4 0 0 0 6 6l2-2m-4-10 2-2a4 4 0 0 1 6 6l-2 2',
+  chat:'M4 4h16v13H9l-5 4zM8 9h8M8 13h5', check:'M4 12l5 5L20 6',
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',
+  edit:'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4',
+  clock:'M3 12a9 9 0 1 1 9 9 9 9 0 0 1-7-3M3 6v6h6M12 7v6l3 2',
+  copy:'M9 9h12v12H9zM5 15H3V3h12v2', download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+  down:'m6 9 6 6 6-6', back:'M19 6H9a5 5 0 0 0 0 10h11M15 11l5 5-5 5'
+}
+function icon(name) {
+  return s('svg',{class:'icon',viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':1.75,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'},
+    s('path',{d:paths[name]}))
+}
+function mark() {
+  return s('svg',{class:'mark',viewBox:'0 0 42 42','aria-hidden':'true',fill:'none'},
+    s('path',{d:'M1 7 18 2v33L1 40Z',fill:'currentColor'}),
+    s('path',{d:'M24 7 41 2v33l-17 5Z',fill:'#8561df'}),
+    s('path',{d:'M8 11 21 7v28L8 39zM31 4 18 8v27l13-4z',stroke:'#faf9f4','stroke-width':'1.5'}))
+}
+// A ruled surface drawn in the browser, with registration marks like an engraved plate.
+function plate(small=false) {
+  const group = s('g',{transform:'translate(230 160) rotate(-24)',fill:'none',stroke:'#231c3e','stroke-width':1.12})
+  for (let i=0; i<60; i++) {
+    const t = i*Math.PI/30
+    const x = 110*Math.cos(t), y = 59*Math.sin(t)
+    const angle = 45*Math.sin(t) - 20*Math.cos(t)
+    group.append(s('ellipse',{cx:x,cy:y,rx:42+14*Math.cos(2*t),ry:68+12*Math.sin(2*t),transform:'rotate('+angle+' '+x+' '+y+')'}))
+  }
+  return s('svg',{class:'plate'+(small?' small':''),viewBox:'0 0 460 320',fill:'none','aria-hidden':'true'},
+    s('g',{stroke:'#77669b','stroke-width':.8},
+      s('path',{d:'M16 30h16m-8-8v16M428 290h16m-8-8v16M16 290h16m-8-8v16M428 30h16m-8-8v16'}),
+      s('path',{d:'M20 160H440M230 12v296M35 259 421 61','stroke-dasharray':'2 5'})),
+    s('circle',{class:'mint-sun',cx:127,cy:103,r:63,fill:'#a6eccd'}),
+    group,
+    s('circle',{cx:375,cy:208,r:15,fill:'#ff996e',stroke:'#231c3e','stroke-width':1.5}),
+    s('circle',{cx:231,cy:161,r:6,fill:'#231c3e'}))
+}
+function spine(text) {
+  const v = Array.from(String(text)).reduce((total,c)=>total+c.codePointAt(0),0)
+  const g = s('g',{stroke:'#26203e','stroke-width':'0.8',fill:'none'})
+  for (let i=0; i<14; i++) {
+    g.append(s('ellipse',{cx:31,cy:34,rx:16,ry:6+i*.5,transform:'rotate('+((i*(13+v%9)))+' 31 34)'}))
+  }
+  return s('svg',{class:'spine',viewBox:'0 0 56 68','aria-hidden':'true'},
+    s('rect',{width:56,height:68,rx:3,fill:['#dcd4fa','#c6e9d9','#f8d0bb','#f3e3ab'][v%4]}),
+    s('path',{d:'M6 0v68',stroke:'#191723','stroke-opacity':.38}),g)
+}
+function empty(iconName,title,text,action) {
+  return div('empty',span('empty-icon',icon(iconName)),div('empty-copy',heading(3,title),p('muted',text)),action)
+}
+function tell(text) {
+  notice.textContent = text
+  clearTimeout(tell.timer)
+  tell.timer = setTimeout(()=>{ notice.textContent='' },4800)
+}
+async function request(path, method='GET', body) {
+  const opts = {method, credentials:'same-origin', cache:'no-store', headers:{Accept:'application/json'}}
+  if (body !== undefined) {
+    opts.headers['Content-Type']='application/json'
+    opts.body=JSON.stringify(body)
+  }
+  let response
+  try { response=await fetch(path,opts) } catch {
+    throw new Error('Could not reach the workspace. Check your connection and try again.')
+  }
+  let data
+  try { data=await response.json() } catch {
+    throw new Error('The workspace returned an unexpected response. Please try again.')
+  }
+  if (!response.ok) {
+    const message=typeof data.error==='string' ? data.error : 'Your change could not be saved.'
+    throw Object.assign(new Error(message),{status:response.status,code:data.code,data})
+  }
+  return data
+}
+const post = (path,body) => request(path,'POST',body)
+const patch = (path,body) => request(path,'PATCH',body)
+function go(hash) {
+  if (location.hash === hash) route()
+  else location.hash=hash
+}
+function setPage(title,...elements) {
+  document.title=title+' · Open Margin'
+  main.replaceChildren(...elements)
+  main.removeAttribute('aria-busy')
+  if(state.rendered) main.focus({preventScroll:true})
+  state.rendered=true
+  window.scrollTo(0,0)
+}
+function failure(err) {
+  setPage('Unable to open',div('short-page', kicker('Open Margin'),
+    heading(1,err.status===404 ? 'Page not found' : 'Couldn’t open this page'),p('muted',err.message),
+    div('actions',btn('Try again',()=>route(),'btn primary'),link(state.user?'#/desk':'#/library','btn','Go back home'))))
+}
+function authHref() { return state.setupRequired?'#/setup':'#/signin' }
+function authText() { return state.setupRequired?'Set up workspace':'Sign in' }
+function nav(current) {
+  const user=state.user
+  const navlink=(key, href, label, symbol)=>h('a',{class:'navlink',href,'aria-current':current===key?'page':null},icon(symbol),label)
+  const account=user && h('details',{class:'account'},
+    h('summary',{'aria-label':'Account menu'},span('avatar',initials(user.name)),span('nav-name',user.name),icon('down')),
+    div('account-menu',h('strong',{},user.name),p('muted',user.email),pill(user.role),
+      user.role==='admin' && btn('Invite researcher',()=>{ account.open=false; invite() },'menu-action','people'),
+      user.role==='admin' && btn('Manage accounts',()=>{ account.open=false; manageAccounts() },'menu-action','lock'),
+      btn('Sign out',async()=>{
+        account.open=false
+        try {
+          await post('/api/auth/logout',{})
+          state.user=null
+          state.next=null
+          main.replaceChildren()
+          go('#/library')
+          tell('Signed out.')
+        } catch(err){ tell(err.message) }
+      },'menu-action','left')))
+  header.replaceChildren(div('wrap mast',
+    link(user?'#/desk':'#/library','brand',mark(),'Open Margin'),
+    h('nav',{'aria-label':'Main'},user && navlink('desk','#/desk','My desk','grid'),navlink('library','#/library','Public library','globe'),
+      user&&navlink('contributions','#/contributions','My contributions','chat')),
+    div('mast-right',account || link(authHref(),'btn primary small-btn',authText(),icon('right')))))
+}
+document.addEventListener('click',event=>{
+  const menu=document.querySelector('details.account[open]')
+  if (menu && !menu.contains(event.target)) menu.open=false
+})
+document.addEventListener('keydown',event=>{
+  if (event.key==='Escape') {
+    const menu=document.querySelector('details.account[open]')
+    if (menu) { menu.open=false; menu.querySelector('summary').focus() }
+  }
+})
+document.querySelector('.skip').addEventListener('click',event=>{event.preventDefault(); main.focus()})
+
+/* Shared form mechanics. Values stay in the DOM on request failures, including stale revisions. */
+let fieldId=0
+function field(name,label,options={}) {
+  const {type='text',value='',help,required=true,rows=4,choices,...attrs}=options
+  const id='field-'+(++fieldId)
+  const props={id,name,required,'aria-describedby':help?id+'-hint':null,...attrs}
+  let input
+  if (choices) {
+    input=h('select',props,Object.entries(choices).map(([k,v])=>h('option',{value:k},v)))
+    input.value=value
+  } else if (type==='textarea') {
+    input=h('textarea',{...props,rows}, value)
+  } else input=h('input',{type,...props,value})
+  return div('field',h('label',{for:id},label),input,help&&p('hint',h('span',{id:id+'-hint'},help)))
+}
+function checkbox(name,value,label,required=false) {
+  return h('label',{class:'choice'},h('input',{type:'checkbox',name,value,required}),span('choice-copy',label))
+}
+function form(content,submitText,submit,{cancel=false,primary='primary',className=''}={}) {
+  const error=div('form-error')
+  error.setAttribute('role','alert')
+  error.tabIndex=-1
+  const submitButton=h('button',{type:'submit',class:'btn '+primary},submitText)
+  const el=h('form',{class:'form '+className,method:'post'},content,error,
+    div('form-actions',cancel&&btn('Cancel',dismiss,'btn plain'),submitButton))
+  el.addEventListener('submit',async event=>{
+    event.preventDefault()
+    if (el.dataset.saving) return
+    const data=new FormData(el)
+    error.replaceChildren()
+    const controls=Array.from(el.elements).filter(e=>!e.disabled)
+    controls.forEach(e=>{e.disabled=true})
+    el.dataset.saving='1'
+    el.setAttribute('aria-busy','true')
+    submitButton.textContent='Working…'
+    try {
+      await submit(Object.fromEntries(data),data,el)
+    } catch(err) {
+      error.textContent=err.message
+      if (err.status===401 && state.user) error.append(' Copy any unsaved text before signing back in.')
+      if (err.code==='room_limit') {
+        const projectId=/^#\/projects\/([a-zA-Z0-9_-]{1,128})(?:\/|$)/.exec(location.hash)?.[1]
+        error.append(p('limit-hint','Nothing was saved. Your text is still in this form. Copy it before leaving. You can export this room and continue in a new room if you need more space.'))
+        if(projectId)error.append(h('a',{href:apiProject(projectId)+'/export',class:'text-link',download:''},icon('download'),'Export this room'))
+      }
+      error.focus()
+    } finally {
+      delete el.dataset.saving
+      el.removeAttribute('aria-busy')
+      controls.forEach(e=>{e.disabled=false})
+      submitButton.textContent=submitText
+    }
+  })
+  return el
+}
+function popup(title,content,wide=false) {
+  dialog.className=wide?'wide':''
+  delete dialog.dataset.dirty
+  dialog.replaceChildren(div('dialog-head',h('h2',{id:'dialog-title'},title),
+    h('button',{class:'icon-btn',type:'button','aria-label':'Close dialog',onclick:dismiss},icon('close'))),content)
+  if (!dialog.open) dialog.showModal()
+  dialog.scrollTop=0
+  const first=dialog.querySelector('input:not([readonly]),textarea:not([readonly]),select')
+  if(first) first.focus({preventScroll:true})
+}
+function closePopup() {
+  if (dialog.open) dialog.close()
+  dialog.replaceChildren()
+  delete dialog.dataset.dirty
+}
+function canDismiss() {
+  if (dialog.querySelector('[data-saving]')) return false
+  return !dialog.dataset.dirty || window.confirm('Discard your unsaved changes?')
+}
+function dismiss() { if (canDismiss()) closePopup() }
+dialog.addEventListener('input',()=>{ dialog.dataset.dirty='1' })
+dialog.addEventListener('cancel',event=>{event.preventDefault();dismiss()})
+window.addEventListener('beforeunload',event=>{
+  if (dialog.dataset.dirty) {event.preventDefault();event.returnValue=''}
+})
+function done(message,href) {
+  closePopup()
+  tell(message)
+  href ? go(href) : route()
+}
+function confirmAction(title,description,action,fn,danger=true) {
+  popup(title,form(p('muted',description),action,fn,{cancel:true,primary:danger?'danger':'primary'}))
+}
+function copyButton(text,label='Copy link') {
+  return btn(label, async event=>{
+    const button=event.currentTarget
+    try {
+      await navigator.clipboard.writeText(text)
+      button.replaceChildren(icon('check'),'Copied')
+      setTimeout(()=>{button.replaceChildren(icon('copy'),label)},2200)
+    } catch {
+      const input=h('input',{value:text,readonly:true,'aria-label':'Select and copy manually'})
+      button.replaceWith(div('field',p('hint','Select and copy this text:'),input))
+      input.focus()
+      input.select()
+    }
+  },'btn small-btn','copy')
+}
+function citationDownload(item,url) {
+  return btn('Download citation (CSL JSON)',()=>{
+    const iso=new Date(item.publishedAt).toISOString().slice(0,10)
+    const data=[{
+      id:'open-margin-'+item.id,
+      type:'report',
+      title:item.title,
+      author:[{literal:item.author}],
+      issued:{'date-parts':[iso.split('-').map(Number)]},
+      publisher:'Open Margin',
+      URL:url
+    }]
+    const file=new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json;charset=utf-8'})
+    const href=URL.createObjectURL(file)
+    const a=h('a',{href,download:'open-margin-citation-'+item.id+'.json',hidden:true})
+    document.body.append(a)
+    a.click()
+    a.remove()
+    setTimeout(()=>URL.revokeObjectURL(href),10000)
+  },'btn small-btn','download')
+}
+function invite() {
+  popup('Invite a researcher',form([
+    p('muted','Create a one-time code for a new workspace account. You’ll share it yourself. Project access is granted separately.'),
+    field('email','Researcher email',{type:'email',maxlength:254,autocomplete:'off'})
+  ],'Create invitation',async data=>{
+    const {token}=await post('/api/auth/invite',data)
+    const href=location.origin+'/#/register'
+    popup('Invitation ready',div('stack',
+      p('muted','Share this privately with '+data.email+'. The code expires in 48 hours and works once. No email has been sent.'),
+      field('token','Invite code',{value:token,readonly:true,autocomplete:'off'}),
+      div('actions',copyButton('Join Open Margin at '+href+' using '+data.email+' and this invite code: '+token,'Copy invitation'),
+        btn('Done',closePopup,'btn primary small-btn'))))
+  },{cancel:true}))
+}
+function manageAccounts() {
+  const email=field('email','Account email',{type:'email',maxlength:254,autocomplete:'off'})
+  const action=field('action','Change access',{choices:{suspend:'Suspend access',reactivate:'Restore access'},value:'suspend'})
+  const confirm=checkbox('confirm','yes','Apply this change to the researcher account above.',true)
+  const reset=()=>{confirm.querySelector('input').checked=false}
+  email.addEventListener('input',reset)
+  action.addEventListener('change',reset)
+  popup('Manage researcher access',form([
+    p('muted','Suspending a member signs them out and blocks sign-in. Their work and project memberships stay intact. Restoring access lets them sign in again.'),
+    email,action,confirm
+  ],'Apply access change',async data=>{
+    if(!['suspend','reactivate'].includes(data.action)||data.confirm!=='yes')throw new Error('Choose an access change and confirm it.')
+    await post('/api/auth/'+data.action,{email:data.email})
+    done(data.action==='suspend'?'Researcher access suspended.':'Researcher access restored.')
+  },{cancel:true}))
+}
+function auth(mode, next) {
+  const setup=mode==='setup',login=mode==='signin'
+  const returnQuery=next?'?next='+enc(next):''
+  const name=setup?'Set up workspace':login?'Sign in':'Join workspace'
+  const text=setup?'Create the first administrator account for this installation.':login?'Use your workspace account to access private projects.':'Use the email address and invitation code your workspace admin gave you.'
+  const authForm=form([
+    !login && field('name','Display name',{autocomplete:'name',maxlength:80,help:'Your name appears on releases you publish.'}),
+    field('email','Email',{type:'email',autocomplete:'email',maxlength:254}),
+    field('password','Password',{type:'password',autocomplete:login?'current-password':'new-password',minlength:login?1:12,maxlength:128,
+      help:!login && 'Use 12–128 characters.'}),
+    setup && field('setupKey','Setup key',{type:'password',autocomplete:'off',required:false,help:'Use your installation’s setup key. Leave blank only for local setup without a key.'}),
+    mode==='register' && field('token','Invite code',{autocomplete:'off',spellcheck:'false'})
+  ],setup?'Create admin account':login?'Sign in':'Create account',async data=>{
+    const {user}=await post('/api/auth/'+(login?'login':mode),data)
+    state.user=user
+    const target=next || state.next || '#/desk'
+    state.next=null
+    go(target)
+  })
+  setPage(name,div('auth-grid',
+    div('auth-art',kicker('Open Margin  /  Research workspace'),heading(2,'One question,',h('br'),h('em',{},'many hands.')),plate()),
+    div('auth-panel',heading(1,name),p('muted',text),authForm,
+      !setup && p('footnote',login?'Have an invitation? ':'Already a member? ',link((login?'#/register':'#/signin')+returnQuery,'underline',login?'Join workspace':'Sign in')),
+      next && link(next,'text-link',icon('left'),'Back to release'),
+      link('#/library','text-link',icon('left'),'Public library'))))
+}
+
+function catalogQuery(q,stage,offset) {
+  const params=new URLSearchParams()
+  if(q) params.set('q',q)
+  if(Object.hasOwn(stages,stage)) params.set('stage',stage)
+  if(offset) params.set('offset',offset)
+  return params.size?'?'+params:''
+}
+function catalog({type,endpoint,initial,q,stage,nextOffset}) {
+  const turn=state.serial
+  const isDesk=type==='desk'
+  let requestNumber=0, items=initial
+  let query=q, currentStage=stage
+  const results=div('entries')
+  const more=btn('Load more',async()=>{
+    if (nextOffset==null || !results.isConnected || turn!==state.serial) return
+    const seq=++requestNumber
+    more.disabled=true
+    try {
+      const data=await request(endpoint+catalogQuery(query,currentStage,nextOffset))
+      if (seq!==requestNumber || !results.isConnected || turn!==state.serial) return
+      const known=new Set(items.map(item=>item.id))
+      items.push(...data[isDesk?'projects':'snapshots'].filter(item=>!known.has(item.id)))
+      nextOffset=data.nextOffset
+      render()
+    } catch(err) {tell(err.message)}
+    finally {more.disabled=false}
+  },'btn small-btn','down')
+  const summary=p('kicker')
+  summary.setAttribute('role','status')
+  const input=h('input',{type:'search',name:'q',value:q,placeholder:isDesk?'Search projects':'Search releases','aria-label':isDesk?'Search projects':'Search releases',maxlength:180})
+  const selector=isDesk&&h('select',{name:'stage','aria-label':'Filter by stage'},h('option',{value:''},'All stages'),
+    Object.entries(stages).map(([key,value])=>h('option',{value:key,selected:key===stage},value)))
+  const clear=btn('Clear filters',()=>{input.value='';if(selector)selector.value='';run();input.focus()},'btn small-btn')
+  const render=()=>{
+    more.hidden=nextOffset==null
+    summary.textContent=count(items.length,isDesk?'project':'release')+(nextOffset==null?'':' shown')
+    if (!items.length) {
+      const filteredView=!!(query||currentStage)
+      results.replaceChildren(filteredView ? empty('search','No matches','Try another search or clear your filters.',clear) :
+        isDesk ? empty('book','Start with a question','Create a private project or ask a project owner to add you.',btn('New project',()=>projectEditor(),'btn primary','plus')) :
+          empty('book','No releases yet','Public editions will appear here when project owners publish them.'))
+    } else results.replaceChildren(...items.map(item=>isDesk?projectRow(item):releaseRow(item)))
+  }
+  let delay
+  async function run() {
+    if (!results.isConnected || turn!==state.serial || location.hash!==state.hash) return
+    clearTimeout(delay)
+    const seq=++requestNumber
+    query=input.value.trim()
+    currentStage=selector?.value || ''
+    const suffix=catalogQuery(query,currentStage)
+    const url=(isDesk?'#/desk':'#/library')+suffix
+    history.replaceState(null,'',url)
+    state.hash=url
+    summary.textContent='Searching…'
+    more.hidden=true
+    results.setAttribute('aria-busy','true')
+    try {
+      const data=await request(endpoint+suffix)
+      if (seq!==requestNumber || !results.isConnected) return
+      items=data[isDesk?'projects':'snapshots']
+      nextOffset=data.nextOffset
+      render()
+    } catch(err) {
+      if (seq!==requestNumber) return
+      summary.textContent='Search unavailable'
+      results.replaceChildren(empty('search','Couldn’t search',err.message,btn('Retry',run,'btn small-btn')))
+    } finally {
+      if (seq===requestNumber) results.removeAttribute('aria-busy')
+    }
+  }
+  input.addEventListener('input',()=>{ requestNumber++; more.hidden=true; clearTimeout(delay); delay=setTimeout(run,280) })
+  selector&&selector.addEventListener('change',run)
+  const search=h('form',{class:'search',role:'search',onsubmit:e=>{e.preventDefault();run()}},div('search-input',icon('search'),input),selector)
+  render()
+  return h('section',{class:'catalog'},div('section-head',div('',kicker(isDesk?'Private workspace':'Public library'),heading(2,isDesk?'Your projects':'Published releases')),search),
+    div('list-caption',summary,span('tiny',isDesk?'Updated':'Published')),results,more)
+}
+function projectRow(project) {
+  const meta=[count(project.documentCount,'document'),count(project.evidenceCount,'source'),count(project.memberCount,'member')].join(' · ')
+  const row=link(routeProject(project.id),'entry',spine(project.id),div('entry-main',
+    div('inline',heading(3,project.title),stagePill(project.stage),project.archivedAt&&pill('Archived')),
+    p('line-clamp',project.question),p('tiny',meta)),
+    span('row-date',date(project.updatedAt)),icon('right'))
+  return project.role==='owner' && project.pendingProposalCount>0 ?
+    div('project-entry',row,link(routeProject(project.id,'releases','inbox'),'review-link',
+      icon('chat'),count(project.pendingProposalCount,'awaiting review','awaiting review'))) : row
+}
+function releaseRow(release) {
+  const meta=[release.author,count(release.documentCount,'document'),count(release.evidenceCount,'source')].filter(Boolean).join(' · ')
+  return link(routeRelease(release.id),'entry',spine(release.id),div('entry-main',heading(3,release.title),
+    release.summary&&p('line-clamp',release.summary),
+    release.nextCheck&&p('entry-check',pill('Next check'),span('line-clamp',release.nextCheck)),
+    p('tiny',meta)),
+    span('row-date',date(release.publishedAt)),icon('upRight'))
+}
+function library(data,q) {
+  const cta=state.user?'#/desk':authHref()
+  setPage('Public library',
+    div('hero',div('hero-copy',kicker(span('dot'),'Research workspace'),heading(1,'Ask a question.',h('br'),h('em',{},'Build an answer.')),
+      p('lead','Collect sources, write together and publish the evidence behind your findings.'),
+      div('actions',link(cta,'btn primary',state.user?'Go to my desk':authText(),icon('right')),
+        !state.user&&!state.setupRequired&&link('#/register','text-link','Join with a code',icon('upRight')))),
+      div('hero-plate',plate())),
+    catalog({type:'library',endpoint:'/api/snapshots',initial:data.snapshots,nextOffset:data.nextOffset,q}))
+}
+function stagePill(stage) {
+  return span('stage '+(Object.hasOwn(stages,stage)?stage:'question'),stages[stage] || stage)
+}
+function desk(data,q,stage) {
+  setPage('My desk',div('desk-hero',
+    div('',kicker('My desk'),heading(1,'Research ',h('em',{},'notebook')),p('lead','A private home for your questions and work in progress.')),
+    plate(true),btn('New project',()=>projectEditor(),'btn primary','plus')),
+    catalog({type:'desk',endpoint:'/api/projects',initial:data.projects,nextOffset:data.nextOffset,q,stage}))
+}
+function projectEditor(project) {
+  const editing=!!project
+  popup(editing?'Edit project':'New project',form([
+    field('title','Project title',{maxlength:180,value:project?.title}),
+    field('question','Research question',{type:'textarea',rows:3,maxlength:1000,value:project?.question,placeholder:'What are you trying to find out?'}),
+    field('description','Description (optional)',{required:false,type:'textarea',maxlength:5000,value:project?.description}),
+    editing&&field('stage','Stage',{choices:stages,value:project.stage,help:'Changing the stage never publishes your work.'}),
+    !editing&&p('hint',icon('lock'),' Only members you add will see this project.')
+  ],editing?'Save changes':'Create project',async data=>{
+    if (editing) {
+      await patch(apiProject(project.id),data)
+      done('Project updated.')
+    } else {
+      const res=await post('/api/projects',data)
+      done('Project created.',routeProject(res.project.id))
+    }
+  },{cancel:true}))
+}
+
+/* Project shell. The API is the authority on membership and all write permissions. */
+const stances={supports:'Supports', challenges:'Challenges', context:'Context'}
+function sectionTitle(title,description,action) {
+  return div('section-head',div('head-copy',heading(2,title),description&&p('muted',description)),action)
+}
+function projectPage(data,tab,child) {
+  const {project}=data
+  const owner=project.role==='owner', archived=!!project.archivedAt
+  const write=!archived&&(owner || project.role==='editor')
+  const ctx={...data,owner,write,archived,base:apiProject(project.id),to:(key,id)=>routeProject(project.id,key,id)}
+  const archive=()=>confirmAction(archived?'Reopen project?':'Archive project?',archived?
+    'Members with editing access can make changes again. Contributions to existing public checks will resume.':
+    'Keep the project and its releases, but pause edits, new releases and new contributions. Owners can still manage access, review existing contributions and withdraw releases.',
+    archived?'Reopen project':'Archive project',async()=>{
+      await request(ctx.base+'/archive',archived?'DELETE':'POST',{})
+      done(archived?'Project reopened.':'Project archived.')
+    },!archived)
+  const projectNav=h('nav',{class:'tabs','aria-label':'Project sections'},
+    Object.entries(tabs).map(([key,[title,symbol]])=>{
+      const pending=key==='releases'&&owner&&project.pendingProposalCount>0?project.pendingProposalCount:null
+      return h('a',{href:ctx.to(key),'aria-current':tab===key?'page':null,
+        'aria-description':pending?count(pending,'private contribution awaiting review','private contributions awaiting review'):null},icon(symbol),title,
+        pending&&h('span',{class:'tab-count','aria-hidden':'true'},pending))
+    }))
+  const top=div('project-head',div('crumb',link('#/desk','text-link',icon('left'),'My desk'),
+    span('tiny meta',icon('lock'),'Private project'),pill(project.role)),
+    div('title-line',div('inline',heading(1,project.title),stagePill(project.stage),archived&&pill('Archived')),
+      div('actions',write && btn('Edit project',()=>projectEditor(project),'btn small-btn','edit'),
+        owner&&btn(archived?'Reopen project':'Archive project',archive,'btn plain small-btn',archived?'back':'lock'),
+        h('a',{href:ctx.base+'/export',class:'btn small-btn',download:'','aria-label':'Export project as JSON'},icon('download'),'Export'))))
+  const views={overview,notebook,evidence,discussion,tasks,people,releases}
+  const content=views[tab](ctx,child)
+  setPage(project.title+' / '+tabs[tab][0],top,projectNav,h('section',{class:'work'},
+    archived&&div('archived-note',icon('lock'),p('',h('strong',{},'Archived project. '),'Workspace editing and new contributions are paused.')),content))
+  const current=projectNav.querySelector('[aria-current]')
+  if(current) projectNav.scrollLeft=Math.max(0,current.offsetLeft-projectNav.offsetLeft-36)
+  if(tab==='releases' && child==='inbox' && owner) {
+    const inbox=main.querySelector('#private-inbox')
+    inbox?.focus({preventScroll:true})
+    inbox?.scrollIntoView({block:'start'})
+  }
+  if(tab==='evidence'&&child) focusSource(child)
+  if(tab==='people'&&child==='handoff') {
+    const transfers=main.querySelector('#ownership-handoff')
+    transfers?.focus({preventScroll:true})
+    transfers?.scrollIntoView({block:'start'})
+  }
+}
+function overview(ctx) {
+  const {project,documents,evidence:sources,threads,tasks:allTasks,members,snapshots,to,write,owner}=ctx
+  const latestDocs=documents.slice().sort((a,b)=>new Date(b.updatedAt)-new Date(a.updatedAt)).slice(0,3)
+  const openTasks=allTasks.filter(task=>task.status!=='done')
+  function module(tab,title,items,placeholder) {
+    return h('section',{class:'module'},link(to(tab),'module-title',icon(tabs[tab][1]),heading(3,title),icon('right')),
+      items.length?div('mini-list',items):p('muted',placeholder))
+  }
+  const counts=Object.keys(stances).map(key=>sources.filter(source=>source.stance===key).length)
+  return div('overview',
+    div('question-card',div('question-inner',kicker('Research question'),heading(2,project.question),
+      project.description&&p('prose',project.description),
+      div('actions',write && btn('New document',()=>documentEditor(ctx),'btn primary small-btn','plus'),
+        write && btn('Add evidence',()=>evidenceEditor(ctx),'btn small-btn','link'),
+        !write && link(to('notebook'),'btn small-btn','Read notebook',icon('right')))),plate(true)),
+    owner&&project.pendingProposalCount>0&&div('review-notice',
+      p('meta',icon('chat'),count(project.pendingProposalCount,'private contribution awaiting review','private contributions awaiting review')),
+      link(to('releases','inbox'),'text-link','Open inbox',icon('right'))),
+    div('modules',
+      module('notebook','Recent documents',latestDocs.map(doc=>link(to('notebook',doc.id),'mini-row',span('',doc.title),span('tiny','v'+doc.revision))),
+        'Draft your first document in the notebook. Each save keeps a revision.'),
+      module('evidence','Evidence',sources.length?Object.entries(stances).map(([key,label],i)=>
+        link(to('evidence',key),'mini-row',span('meta',span('dot '+key),label),span('number',counts[i]))):[],
+        'Collect the sources that support or challenge your answer.'),
+      module('tasks','Open tasks',openTasks.slice(0,3).map(task=>link(to('tasks'),'mini-row',span('meta',span('square'),task.title))),
+        allTasks.length?'All tasks complete.':'No tasks yet. Agree on the next step with your team.'),
+      module('discussion','Discussion',threads.slice(0,3).map(thread=>link(to('discussion',thread.id),'mini-row',span('',thread.title),span('tiny',count(thread.comments.length,'reply','replies')))),
+        'Open a thread for questions, feedback or a decision.')),
+    div('overview-foot',link(to('people'),'text-link',icon('people'),count(members.length,'member')),
+      link(to('releases'),'text-link',icon('globe'),count(snapshots.filter(x=>!x.withdrawnAt).length,'public release')),
+      span('tiny','Updated '+date(project.updatedAt,true))))
+}
+function missing(title,destination) {
+  return empty('search',title,'This item is not available in this project.',link(destination,'btn small-btn','Go back'))
+}
+function notebook(ctx,id) {
+  const {write,documents,to}=ctx
+  const newDoc=write&&btn('New document',()=>documentEditor(ctx),'btn primary','plus')
+  if (id) {
+    const doc=documents.find(d=>String(d.id)===id)
+    if (!doc) return missing('Document not found',to('notebook'))
+    return div('reading',
+      div('section-head',link(to('notebook'),'text-link',icon('left'),'Notebook'),
+        div('actions',btn('Revision history',()=>historyPopup(ctx,doc),'btn small-btn','clock'),
+          write&&btn('Edit document',()=>documentEditor(ctx,doc),'btn primary small-btn','edit'))),
+      h('article',{class:'paper'},div('inline',pill('Revision '+doc.revision),span('tiny',byline(doc))),
+        heading(2,doc.title),doc.body?p('prose',doc.body):p('muted','This document is blank.'),
+        documentSources(doc.sourceIds,ctx.evidence,item=>link(ctx.to('evidence',item.id),'text-link',item.title,icon('right')))))
+  }
+  return [sectionTitle('Notebook','Write together. Every save creates a revision you can revisit.',newDoc),
+    documents.length?div('entries',documents.map(doc=>link(to('notebook',doc.id),'entry',span('file-icon',icon('page')),
+      div('entry-main',div('inline',heading(3,doc.title),pill('v'+doc.revision)),
+        doc.body&&p('line-clamp',doc.body.slice(0,380)),p('tiny',byline(doc))),icon('right')))):
+      empty('page','No documents yet',write?'Start with an outline, a method or a running field note.':'New documents will appear here.')]
+}
+function documentEditor(ctx,doc) {
+  const editing=!!doc
+  let revision=doc?.revision
+  const conflict=div('conflict')
+  const references=h('fieldset',{class:'reference-choices'})
+  function showRefs(rows,selection) {
+    const byId=new Map(rows.map(item=>[item.id,item]))
+    const selected=new Set(selection)
+    const ordered=[...selection.map(id=>byId.get(id)).filter(Boolean),...rows.filter(item=>!selected.has(item.id))]
+    references.hidden=!ordered.length
+    references.replaceChildren(h('legend',{},'Evidence references'),p('hint','Select the sources this revision relies on.'),...ordered.map(item=>{
+      const choice=checkbox('sourceIds',item.id,[h('strong',{},item.title),span('tiny',stances[item.stance]||'Context')])
+      choice.querySelector('input').checked=selected.has(item.id)
+      return choice
+    }))
+  }
+  showRefs(ctx.evidence,doc?.sourceIds || [])
+  const body=field('body','Document text',{type:'textarea',rows:14,required:false,value:doc?.body,maxlength:120000,placeholder:'Start writing…'})
+  const textarea=body.querySelector('textarea')
+  const words=p('hint')
+  const updateCount=()=>{words.textContent=count(textarea.value.trim().split(/\s+/u).filter(Boolean).length,'word')}
+  updateCount()
+  textarea.addEventListener('input',updateCount)
+  const editor=form([
+    field('title','Document title',{maxlength:180,value:doc?.title}),body,words,
+    references,
+    editing&&field('summary','Revision note (optional)',{required:false,maxlength:500,placeholder:'What changed?'}),conflict
+  ],editing?'Save revision':'Create document',async (values,fields)=>{
+    const endpoint=ctx.base+'/documents'
+    const data={...values,sourceIds:fields.getAll('sourceIds')}
+    let result
+    try {
+      result=editing?await patch(endpoint+'/'+enc(doc.id),{...data,baseRevision:revision}):await post(endpoint,data)
+    } catch(err) {
+      if (err.code!=='revision_conflict' || !editing) throw err
+      const fresh=await request(ctx.base)
+      const latest=fresh.documents.find(d=>d.id===doc.id)
+      if (!latest) throw err
+      showRefs(fresh.evidence,data.sourceIds)
+      conflict.replaceChildren(heading(3,'Someone saved a newer revision.'),
+        p('muted','Your draft is still above. Compare it with v'+latest.revision+' below, then merge any changes to the text and evidence references.'),
+        h('details',{open:true},h('summary',{},'v'+latest.revision+' · '+latest.title),p('prose',latest.body),
+          documentSources(latest.sourceIds,fresh.evidence,item=>span('',item.title))||p('hint','This revision has no evidence references.')),
+        div('actions',copyButton(textarea.value,'Copy draft'),
+          btn('I’ve merged v'+latest.revision,()=>{
+            revision=latest.revision
+            conflict.replaceChildren(p('hint','Your next save will create a revision based on v'+revision+'.'))
+            editor.querySelector('.form-error').replaceChildren()
+            textarea.focus()
+          },'btn small-btn')))
+      throw new Error('Review the newer revision before saving again.')
+    }
+    done(editing?'Revision saved.':'Document created.',ctx.to('notebook',result.document.id))
+  },{cancel:true,className:'editor'})
+  popup(editing?'Edit document · v'+revision:'New document',editor,true)
+}
+async function historyPopup(ctx,doc) {
+  const body=div('history',p('muted','Loading revisions…'))
+  const path=ctx.base+'/documents/'+enc(doc.id)
+  popup('Revision history',body,true)
+  try {
+    const {revisions}=await request(path+'/revisions')
+    if (!body.isConnected) return
+    const sorted=revisions.slice().sort((a,b)=>b.revision-a.revision)
+    body.replaceChildren(p('muted','Restoring a version creates a new revision. Earlier revisions stay intact.'),
+      ...sorted.map((rev,i)=>h('details',{class:'history-item',open:i===0},
+        h('summary',{},'v'+rev.revision+(i===0?' · Current':'')+' · '+date(rev.createdAt,true)),
+        div('stack',p('tiny',rev.author,rev.summary?' · '+rev.summary:''),heading(3,rev.title),p('prose',rev.body),
+          documentSources(rev.sourceIds,ctx.evidence,item=>link(ctx.to('evidence',item.id),'text-link',item.title,icon('right'))),
+          ctx.write && i>0 && btn('Restore v'+rev.revision,()=>{
+            popup('Restore v'+rev.revision+'?',form(p('muted','This copies “'+rev.title+'” into a new revision, preserving all current versions.'),
+              'Restore version',async()=>{
+                await post(path+'/restore',{revision:rev.revision,baseRevision:sorted[0].revision})
+                done('Previous version restored as a new revision.')
+              },{cancel:true}))
+          },'btn small-btn','clock')))))
+  } catch(err) {body.replaceChildren(p('form-error',err.message))}
+}
+function safeUrl(raw) {
+  try {
+    const url=new URL(raw)
+    if (['http:','https:'].includes(url.protocol) && !url.username && !url.password) return url
+  } catch { /* An invalid URL is shown as text only. */ }
+  return null
+}
+function documentSources(ids,evidence,render) {
+  if(!ids?.length)return null
+  const refs=ids.map(id=>evidence.find(item=>item.id===id)).filter(Boolean)
+  if(!refs.length)return null
+  return h('section',{class:'references'},heading(3,'Evidence references'),
+    h('ol',{},refs.map(item=>h('li',{},render(item)))))
+}
+function focusSource(id) {
+  const target=main.querySelectorAll('.source-card')
+  for(const card of target){
+    if(card.id!=='source-'+id)continue
+    card.focus({preventScroll:true})
+    card.scrollIntoView({block:'nearest'})
+    return
+  }
+}
+function evidenceCard(item,publicView=false,showFullUrl=false) {
+  const url=safeUrl(item.url)
+  const stance=Object.hasOwn(stances,item.stance)?item.stance:'context'
+  return h('article',{class:'source-card',id:'source-'+item.id,tabindex:'-1'},
+    div('source-top',span('stance '+stance,span('dot '+stance),stances[stance]),!publicView&&span('tiny',byline(item))),
+    heading(3,url?h('a',{href:url.href,target:'_blank',rel:'noopener noreferrer'},item.title,' ',icon('upRight')):item.title),
+    p('source-url',url&&!showFullUrl?url.host:item.url),item.note&&p('prose',item.note))
+}
+function evidence(ctx,filter) {
+  const {write,evidence:items,to}=ctx
+  const active=Object.hasOwn(stances,filter)?filter:''
+  const selected=active?items.filter(x=>x.stance===active):items
+  const filters=h('nav',{class:'filters','aria-label':'Evidence type'},Object.entries({'':'All',...stances}).map(([key,label])=>
+    h('a',{href:to('evidence',key),'aria-current':key===active?'page':null},key&&span('dot '+key),label,
+      span('count',key?items.filter(x=>x.stance===key).length:items.length))))
+  return [sectionTitle('Evidence','Track how each source relates to your question.',write&&btn('Add evidence',()=>evidenceEditor(ctx),'btn primary','plus')),
+    items.length>0&&filters,selected.length?div('sources',selected.map(item=>evidenceCard(item))):
+      empty('link',active?'No sources in this category':'No evidence yet',active?'Select another category or return to all evidence.':'Add a source URL and note why it matters.')]
+}
+function evidenceEditor(ctx) {
+  popup('Add evidence',form([
+    field('title','Source title',{maxlength:180}),
+    field('url','Source URL',{type:'url',maxlength:2048,placeholder:'https://',help:'Use a public link without sign-in details.'}),
+    field('stance','How does this relate to your answer?',{choices:stances,value:'context'}),
+    field('note','Research note (optional)',{required:false,type:'textarea',maxlength:5000,placeholder:'What did you learn from this source?'})
+  ],'Save evidence',async data=>{
+    if (!safeUrl(data.url)) throw new Error('Enter an HTTP or HTTPS link without a username or password.')
+    await post(ctx.base+'/evidence',data)
+    done('Evidence added.',ctx.to('evidence'))
+  },{cancel:true}))
+}
+function discussion(ctx,id) {
+  const {threads,write,to}=ctx
+  if (id) {
+    const thread=threads.find(item=>String(item.id)===id)
+    if (!thread) return missing('Discussion not found',to('discussion'))
+    return div('reading',link(to('discussion'),'text-link',icon('left'),'Discussion'),
+      h('article',{class:'paper thread'},heading(2,thread.title),p('tiny',byline(thread)),p('prose',thread.body)),
+      heading(3,count(thread.comments.length,'reply','replies')),
+      div('comments',thread.comments.map(comment=>h('article',{class:'comment'},span('avatar',initials(comment.author)),
+        div('',p('tiny',byline(comment)),p('prose',comment.body))))),
+      write&&form(field('body','Reply',{type:'textarea',maxlength:10000,rows:4,placeholder:'Write a reply…'}),'Post reply',async data=>{
+        await post(ctx.base+'/threads/'+enc(id)+'/comments',data)
+        done('Reply posted.')
+      }))
+  }
+  const create=()=>popup('New discussion',form([
+    field('title','Thread title',{maxlength:180}),
+    field('body','Message',{type:'textarea',maxlength:10000,rows:7})
+  ],'Start discussion',async data=>{
+    const result=await post(ctx.base+'/threads',data)
+    done('Discussion started.',to('discussion',result.thread?.id))
+  },{cancel:true}))
+  return [sectionTitle('Discussion','Keep questions and decisions with the work.',write&&btn('New thread',create,'btn primary','plus')),
+    threads.length?div('entries',threads.map(thread=>link(to('discussion',thread.id),'entry',span('file-icon',icon('chat')),
+      div('entry-main',heading(3,thread.title),p('line-clamp',thread.body.slice(0,330)),p('tiny',byline(thread))),
+      span('tiny',count(thread.comments.length,'reply','replies')),icon('right')))):
+      empty('chat','No discussions yet','Start a thread to ask for feedback or document a decision.')]
+}
+function tasks(ctx) {
+  const {tasks:items,write}=ctx
+  const list=div('tasks')
+  const counter=p('kicker')
+  const render=()=>{
+    const open=items.filter(task=>task.status==='open')
+    counter.textContent=count(open.length,'open task')+' · '+(items.length-open.length)+' complete'
+    list.replaceChildren(...[...open,...items.filter(t=>t.status==='done')].map(task=>{
+      const checked=task.status==='done'
+      const box=h('input',{type:'checkbox',checked,disabled:!write,'aria-label':(checked?'Reopen ':'Complete ')+task.title})
+      box.addEventListener('change',async()=>{
+        box.disabled=true
+        const status=box.checked?'done':'open'
+        try {
+          await patch(ctx.base+'/tasks/'+enc(task.id),{status})
+          task.status=status
+          if (!list.isConnected) return
+          render()
+          list.querySelectorAll('input').forEach(input=>{if(input.taskId===task.id)input.focus()})
+          tell(status==='done'?'Task completed.':'Task reopened.')
+        } catch(err) {box.checked=checked;box.disabled=false;tell(err.message)}
+      })
+      box.taskId=task.id
+      return h('label',{class:'task'+(checked?' checked':'')},box,span('task-title',task.title),span('tiny',byline(task)))
+    }))
+  }
+  render()
+  const create=()=>popup('New task',form(field('title','Task title',{maxlength:180}),'Add task',async data=>{
+    await post(ctx.base+'/tasks',data)
+    done('Task added.')
+  },{cancel:true}))
+  return [sectionTitle('Tasks','Turn open questions into clear next steps.',write&&btn('New task',create,'btn primary','plus')),
+    items.length?[counter,list]:empty('check','No tasks yet','Add a concrete next step for the team.')]
+}
+
+function people(ctx) {
+  const {owner,members,base}=ctx
+  const memberForm=(member)=>popup(member?'Change access':'Add member',form([
+    member&&p('muted',member.name),
+    field('email','Account email',{type:'email',value:member?.email,maxlength:254,readonly:!!member,
+      help:!member&&'Use an existing workspace account. New researchers need to register with an admin invitation first.'}),
+    field('role','Access',{choices:{viewer:'Viewer',editor:'Editor'},value:member?.role||'viewer',
+      help:'Viewers can read and export. Editors can also change project content. Only the owner can manage access and publish.'})
+  ],member?'Save access':'Add member',async data=>{
+    if (!member && members.some(m=>m.email?.toLowerCase()===data.email.trim().toLowerCase())) {
+      throw new Error('This person already has access. Use “Change access” to adjust their role.')
+    }
+    await post(base+'/members',data)
+    done(member?'Access updated.':'Member added.')
+  },{cancel:true}))
+  const remove=member=>confirmAction('Remove member?','Remove '+member.name+' from this project? Their contributions will stay in the notebook.','Remove member',async()=>{
+    await request(base+'/members/'+enc(member.userId),'DELETE',{})
+    done('Member removed.')
+  })
+  return [sectionTitle('People','Only project members can see this workspace.',owner&&btn('Add member',()=>memberForm(),'btn primary','plus')),
+    div('members',members.map(member=>div('person',span('avatar',initials(member.name)),
+      div('person-name',h('strong',{},member.name,member.userId===state.user.id?' (you)':''),member.email&&p('tiny',member.email)),
+      pill(member.role),owner&&member.role!=='owner'&&div('actions',btn('Change access',()=>memberForm(member),'btn small-btn'),
+        btn('Remove',()=>remove(member),'btn plain small-btn red'))))),
+    owner&&state.user.role==='admin'&&div('invite-tip',div('',heading(3,'New to this workspace?'),
+      p('muted','Invite the researcher first. After they register, add them to this project.')),
+      btn('Invite researcher',invite,'btn small-btn','people')),
+    teamTransfers(ctx)]
+}
+function teamTransfers(ctx) {
+  const path=ctx.base+'/transfers'
+  const target=ctx.to('people','handoff')
+  const eligible=ctx.members.filter(member=>member.role==='editor'||member.role==='viewer')
+  const propose=()=>popup('Offer project ownership',form([
+    p('muted','Ownership changes only if the recipient accepts. You’ll remain a project editor. The new owner will manage private contributions and decisions, including existing records.'),
+    field('toUserId','Offer ownership to',{choices:{'':'Select a researcher',...Object.fromEntries(eligible.map(member=>
+      [member.userId,member.name+(member.email?' · '+member.email:'')]))},value:'',help:'Choose an active project member.'}),
+    field('reason','Reason for the handoff',{type:'textarea',rows:4,maxlength:2000,help:'This is private to the people involved.'})
+  ],'Send ownership offer',async data=>{
+    await post(path,data)
+    done('Ownership offered. The researcher can respond in People.',target)
+  },{cancel:true}))
+  const titles={accepted:'Accept ownership',declined:'Decline offer',cancelled:'Cancel offer'}
+  const resolve=(item,status)=>confirmAction(titles[status]+'?',status==='accepted'?
+    'You’ll manage access, releases, and private contributions for this project, including open and previously decided contributions. '+item.fromName+' remains an editor. Existing research and contribution records stay in place.':
+    'The current owner keeps their role. The offer will be recorded as '+status+'.',
+    titles[status],async()=>{
+      await patch(path+'/'+enc(item.id),{status})
+      const message=status==='accepted'?'You’re now the project owner.':status==='declined'?'Ownership offer declined.':'Ownership offer cancelled.'
+      done(message,target)
+    },false)
+  const render=items=>{
+    const pending=items.some(item=>item.status==='pending')
+    const states={pending:'Awaiting acceptance',accepted:'Accepted',declined:'Declined',cancelled:'Cancelled'}
+    return [
+      ctx.owner&&!pending&&eligible.length>0&&div('actions',btn('Offer ownership',propose,'btn small-btn','people')),
+      !items.length&&p('muted',ctx.owner?(eligible.length?'No ownership offers yet.':'Add a project member before offering ownership.'):'If the owner offers ownership to you, it will appear here.'),
+      items.map(item=>h('article',{class:'proposal-card'},
+        div('source-top',heading(3,item.fromName,' → ',item.toName),
+          span('stage '+(item.status==='accepted'?'published':item.status==='pending'?'question':'writing'),states[item.status]||item.status)),
+        p('tiny','Offered '+date(item.createdAt,true),item.resolvedAt?' · Resolved '+date(item.resolvedAt,true):''),
+        p('prose',item.reason),
+        item.status==='pending'&&item.toUserId===state.user.id&&div('actions',
+          btn('Accept ownership',()=>resolve(item,'accepted'),'btn primary small-btn','check'),
+          btn('Decline offer',()=>resolve(item,'declined'),'btn plain small-btn')),
+        item.status==='pending'&&ctx.owner&&item.fromUserId===state.user.id&&btn('Cancel offer',()=>resolve(item,'cancelled'),'btn small-btn')))
+    ].flat().filter(Boolean)
+  }
+  return h('section',{class:'proposal-inbox',id:'ownership-handoff',tabindex:'-1','aria-label':'Ownership handoff'},
+    sectionTitle('Ownership handoff','Offer the owner role to a project member. Transfers require their consent and do not change the research records.'),
+    proposalPane(path,render,'Couldn’t load ownership offers. You can still manage project membership above.',{key:'transfers',label:'ownership offers'}))
+}
+function releaseOptions(ctx) {
+  const review=div('release-preview')
+  const dependencies=div('reference-dependencies')
+  dependencies.setAttribute('role','status')
+  const documents=ctx.documents.map(doc=>
+    checkbox('documentIds',doc.id,[h('strong',{},doc.title),span('tiny','Revision '+doc.revision)]))
+  const evidence=ctx.evidence.map(item=>
+    checkbox('evidenceIds',item.id,[h('strong',{},item.title),span('tiny',stances[item.stance]+' · '+(safeUrl(item.url)?.host||item.url))]))
+  const confirm=checkbox('confirmPublic','yes','I have permission to publish the selected material and understand that anyone can read and copy it.',true)
+  const check=confirm.querySelector('input')
+  const urlCheck=checkbox('confirmSourceParams','yes','I reviewed the full URLs and chose to publish their parameters and fragments.')
+  const urlWarning=div('warning',p('hint','Some selected links contain a query or fragment. Check the complete URLs below for private identifiers.'),urlCheck)
+  urlWarning.hidden=true
+  const elements=[
+    p('muted','Publish a fixed edition of selected work. The project, members, tasks, discussions and earlier revisions stay private.'),
+    field('title','Release title',{maxlength:180}),
+    field('summary','Public summary (optional)',{required:false,type:'textarea',rows:3,maxlength:3000}),
+    field('nextCheck','What to check next (optional)',{required:false,type:'textarea',rows:3,maxlength:1200,
+      help:'Give readers one concrete way to verify, challenge or extend this work. It will appear in the public release.'}),
+    ctx.snapshots.some(item=>!item.withdrawnAt)&&field('priorEditionId','Earlier edition (optional)',{required:false,value:'',
+      choices:Object.fromEntries([['','No earlier edition'],...ctx.snapshots.filter(item=>!item.withdrawnAt).map(item=>[item.id,item.title+' · '+date(item.publishedAt)])]),help:'Link a correction or continuation. Earlier content stays frozen.'}),
+    ctx.snapshots.some(item=>!item.withdrawnAt)&&field('changeNote','What changed and why? (required for follow-ups)',{required:false,type:'textarea',rows:2,maxlength:1400,help:'This note is public. Do not include private submissions or reviewer identities.'}),
+    documents.length>0&&h('fieldset',{},h('legend',{},'Documents'),documents),
+    evidence.length>0&&h('fieldset',{},h('legend',{},'Sources, including notes and links'),evidence),
+    dependencies,
+    review,urlWarning,
+    div('warning',p('strong','Public under your name: '+state.user.name),
+      p('hint','Review full document text, source notes and URLs for private information. Withdrawing cannot remove copies already made.'),
+      confirm)
+  ]
+  const selected=()=>{
+    const ids=new FormData(el)
+    return {docs:ctx.documents.filter(d=>ids.getAll('documentIds').includes(String(d.id))),
+      sources:ctx.evidence.filter(e=>ids.getAll('evidenceIds').includes(String(e.id)))}
+  }
+  const requiredSources=docs=>new Set(docs.flatMap(doc=>doc.sourceIds || []))
+  const missingSources=(docs,ids)=>[...requiredSources(docs)].filter(id=>!ids.includes(id))
+  const el=form(elements,'Publish release',async (values,data)=>{
+    const documentIds=data.getAll('documentIds'),evidenceIds=data.getAll('evidenceIds')
+    if (!documentIds.length&&!evidenceIds.length) throw new Error('Select at least one document or source to publish.')
+    const docs=ctx.documents.filter(d=>documentIds.includes(String(d.id)))
+    if(missingSources(docs,evidenceIds).length) throw new Error('Select the required sources listed below the evidence choices, or remove the documents that reference them.')
+    const documentRevisions=Object.fromEntries(docs.map(d=>[d.id,d.revision]))
+    try {
+      const {snapshot}=await post(ctx.base+'/snapshots',{title:values.title,summary:values.summary,nextCheck:values.nextCheck,priorEditionId:values.priorEditionId,changeNote:values.changeNote,
+        documentIds,evidenceIds,documentRevisions,confirmPublic:values.confirmPublic==='yes',confirmSourceParams:values.confirmSourceParams==='yes'})
+      done('Public release published.',routeRelease(snapshot.id))
+    } catch(err) {
+      if (err.code==='revision_conflict') {
+        check.checked=false
+        throw new Error('A selected document changed. Nothing was published. Copy your release text, then reload to review the new revision.')
+      }
+      throw err
+    }
+  },{cancel:true})
+  function refresh() {
+    const {docs,sources}=selected()
+    const required=requiredSources(docs)
+    const missing=missingSources(docs,sources.map(item=>item.id))
+    dependencies.replaceChildren(...(required.size?[div('warning',
+      p('strong',missing.length?'Sources still needed':'Referenced sources selected'),
+      p('hint','These sources are required by the selected documents. Sources are never shared unless you select them.'),
+      h('ul',{},[...required].map(id=>h('li',{},ctx.evidence.find(item=>item.id===id)?.title||'A referenced source',
+        p('tiny',missing.includes(id)?'Not selected':'Selected')))))]:[]))
+    const hasParams=sources.some(item=>{const url=safeUrl(item.url);return url&&(url.search||url.hash)})
+    urlWarning.hidden=!hasParams
+    const permission=urlCheck.querySelector('input');permission.required=hasParams;permission.checked=false
+    review.replaceChildren(h('details',{open:hasParams},h('summary',{},'Preview selected content · '+(docs.length+sources.length)),
+      div('preview-body stack',docs.map(d=>div('',heading(3,d.title),p('prose',d.body),
+        documentSources(d.sourceIds,ctx.evidence,item=>span('',item.title)))),
+        sources.map(item=>evidenceCard(item,true,true)),!docs.length&&!sources.length&&p('muted','Select a document or source above.'))))
+  }
+  el.addEventListener('input',e=>{
+    if (e.target===check) return
+    check.checked=false
+    if (['documentIds','evidenceIds'].includes(e.target.name)) refresh()
+  })
+  refresh()
+  popup('Publish a release',el,true)
+}
+function releases(ctx) {
+  const {owner,snapshots,base,archived}=ctx
+  const canPublish=ctx.documents.length>0||ctx.evidence.length>0
+  const withdraw=item=>confirmAction('Withdraw release?','“'+item.title+'” will leave the public library and its link will stop working. This can’t remove copies readers already saved.','Withdraw release',async()=>{
+    await request(base+'/snapshots/'+enc(item.id),'DELETE',{})
+    done('Release withdrawn from the library.')
+  })
+  return [sectionTitle('Releases','Share a fixed edition without opening the private project.',owner&&!archived&&canPublish&&btn('Publish release',()=>releaseOptions(ctx),'btn primary','globe')),
+    snapshots.length?div('entries',snapshots.map(item=>div('release-row',
+      item.withdrawnAt?div('withdrawn',heading(3,item.title),p('tiny','Withdrawn '+date(item.withdrawnAt)),
+        owner&&item.emergencyWithdrawalReason&&p('emergency-reason',h('strong',{},'Admin withdrawal: '),item.emergencyWithdrawalReason)):
+        [releaseRow(item),owner&&btn('Withdraw',()=>withdraw(item),'btn small-btn plain red')]))):
+        empty('globe','No public releases',!owner?'Only the project owner can publish.':archived?'Reopen this project to publish a release.':canPublish?
+          'Select the documents and sources you want readers to see.':'Add at least one document or source before publishing.'),
+    owner&&proposalInbox(ctx)]
+}
+function proposalCard(proposal, mode, actions) {
+  const url=safeUrl(proposal.url)
+  const owner=mode==='owner', receipt=mode==='receipt'
+  const title=receipt?(proposal.releaseAvailable && proposal.snapshotId ?
+    link(routeRelease(proposal.snapshotId),'underline',proposal.releaseTitle) : 'Release withdrawn') : owner ? proposal.releaseTitle : 'Your contribution'
+  const status=proposal.status==='accepted'?'Accepted':proposal.status==='declined'?'Declined':'Awaiting review'
+  return h('article',{class:'proposal-card'},
+    div('source-top',heading(3,title),
+      span('stage '+(proposal.status==='accepted'?'published':proposal.status==='declined'?'writing':'question'),status)),
+    p('tiny',owner?proposal.author+' · ':null,date(proposal.createdAt,true)),
+    p('prose',proposal.body),
+    url&&h('a',{class:'text-link',href:url.href,target:'_blank',rel:'noopener noreferrer'},'Supporting source: ',url.host,icon('upRight')),
+    proposal.decision&&div('decision',h('strong',{},'Owner’s decision'),p('prose',proposal.decision),p('tiny',proposal.decidedBy,' · ',date(proposal.decidedAt,true))),
+    actions)
+}
+function proposalPane(path, render, unavailable,{key='proposals',label='contributions'}={}) {
+  const panel=div('proposal-panel')
+  const entries=div('proposal-entries')
+  const status=p('muted')
+  status.setAttribute('role','status')
+  let seq=0, items=[], offset=null
+  const more=btn('Load more '+label,()=>load(false),'btn small-btn','down')
+  async function refresh() {
+    items=[]
+    offset=null
+    panel.replaceChildren(status)
+    return load(true)
+  }
+  async function load(start) {
+    const ticket=++seq
+    status.textContent='Loading '+label+'…'
+    panel.append(status)
+    more.disabled=true
+    panel.setAttribute('aria-busy','true')
+    try {
+      const {[key]:rows,nextOffset}=await request(path+(start?'':'?offset='+offset))
+      if (ticket!==seq || !panel.isConnected) return
+      const known=new Set(items.map(item=>item.id))
+      items.push(...rows.filter(item=>!known.has(item.id)))
+      offset=nextOffset
+      entries.replaceChildren(...[render(items,refresh)].flat())
+      panel.replaceChildren(entries)
+      if (offset!=null) panel.append(more)
+    } catch(err) {
+      if (ticket!==seq || !panel.isConnected) return
+      status.textContent=start?unavailable:'Couldn’t load more '+label+'.'
+      if(start) panel.append(btn('Try again',refresh,'btn small-btn'))
+    } finally {
+      if(ticket===seq) {
+        more.disabled=false
+        panel.removeAttribute('aria-busy')
+      }
+    }
+  }
+  // Let the parent attach the pane before it receives the response.
+  queueMicrotask(()=>{if(panel.isConnected)refresh()})
+  return panel
+}
+function proposalInbox(ctx) {
+  const path=ctx.base+'/proposals'
+  const decide=(proposal,status)=>popup(status==='accepted'?'Accept contribution':'Decline contribution',form([
+    p('muted','“'+proposal.releaseTitle+'” · '+proposal.author),
+    p('muted','The contributor can see your display name and decision. It stays private and cannot be edited. Accepting a contribution is not peer review and does not change the published release.'),
+    field('decision','Reason for your decision',{type:'textarea',rows:5,maxlength:2000})
+  ],status==='accepted'?'Accept contribution':'Decline contribution',async data=>{
+    await patch(path+'/'+enc(proposal.id),{status,decision:data.decision})
+    done('Decision saved privately.',ctx.to('releases','inbox'))
+  },{cancel:true,primary:status==='accepted'?'primary':'danger'}))
+  const render=(items,refresh)=>items.length ? items.slice().sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending')).map(item=>
+    proposalCard(item,'owner',item.status==='pending'&&div('actions',
+      btn('Accept',()=>decide(item,'accepted'),'btn small-btn','check'),
+      btn('Decline',()=>decide(item,'declined'),'btn small-btn plain red')))) :
+    empty('chat','No contributions yet','Invite readers to test something by adding a next check to a public release.')
+  return h('section',{class:'proposal-inbox',id:'private-inbox','aria-label':'Private contributions',tabindex:'-1'},
+    sectionTitle('Private contributions','Readers can send observations or evidence in reply to a published next check. The response and decision are not public.'),
+    proposalPane(path,render,'Couldn’t load private contributions. You can still manage releases above.'))
+}
+function myContributions() {
+  const render=items=>items.length?items.map(item=>proposalCard(item,'receipt')) :
+    empty('chat','No contributions yet','If a release suggests something to check, you can send the project owner your observations and see their decision here.',
+      link('#/library','btn small-btn','Browse releases',icon('right')))
+  setPage('My contributions',div('receipt-head',kicker(icon('lock'),'Private to you'),
+    heading(1,'My contributions'),p('lead','See what you shared with project owners and how they responded, even if a release is withdrawn.')),
+    proposalPane('/api/contributions',render,'Couldn’t load your contributions. Nothing was changed.'))
+}
+function contribute(item) {
+  const path='/api/snapshots/'+enc(item.id)+'/proposals'
+  const returnTo=routeRelease(item.id)
+  const paused=item.acceptingContributions===false
+  const pausedNotice=()=>div('contribute',p('muted','New contributions are paused for this release.'))
+  if(paused&&!state.user)return pausedNotice()
+  if (!state.user) return div('contribute',
+    p('muted','Have an observation or source to add? Sign in to send it privately to the project owner.'),
+    link(authHref()+'?next='+enc(returnTo),'btn small-btn','Sign in to contribute',icon('right')))
+  const submit=refresh=>popup('Send a private contribution',form([
+    p('muted','The current project owner, and any future owner, can see your display name, text and link. Your contribution won’t appear in the public release.'),
+    field('body','Observation or proposed check',{type:'textarea',rows:6,maxlength:10000,
+      placeholder:'What did you try or observe? What should the team verify?'}),
+    field('url','Supporting source URL (optional)',{type:'url',maxlength:2048,required:false,placeholder:'https://'}),
+    checkbox('confirmShare','yes','Share this with the project owner, including anyone who takes over the project. I understand I cannot edit it after sending.',true)
+  ],'Send privately',async data=>{
+    if(data.url&&!safeUrl(data.url))throw new Error('Use an HTTP or HTTPS link without a username or password.')
+    try {
+      await post(path,{body:data.body,url:data.url,confirmShare:data.confirmShare==='yes'})
+    } catch(err) {
+      if (err.code==='proposal_exists') throw new Error('A contribution from this account already exists for this release. Copy any text you want to keep, then close this window and refresh the page.')
+      throw err
+    }
+    closePopup()
+    tell('Contribution sent privately.')
+    refresh()
+  },{cancel:true}))
+  const render=(items,refresh)=>items.length?items.map(item=>proposalCard(item,'submitter')):paused?pausedNotice():div('contribute',
+    p('muted','Have an observation or source to add? Your response goes to the project owner, not the public library.'),
+    btn('Contribute privately',()=>submit(refresh),'btn small-btn','chat'))
+  return h('div',{class:'release-contributions'},proposalPane(path,render,'Private contributions are unavailable right now.'))
+}
+function emergencyWithdraw(item) {
+  const confirmation=checkbox('confirmEmergency','yes','Remove this release from the public library and disable its public link.',true)
+  popup('Emergency withdrawal',form([
+    kicker('Administrator action'),
+    heading(3,item.title),
+    p('muted','This withdraws the public edition immediately. The private workspace stays intact, and no copies readers already saved are removed. The project owner can see your reason.'),
+    field('reason','Reason for withdrawing this release',{type:'textarea',rows:4,maxlength:2000}),
+    confirmation
+  ],'Withdraw public release',async data=>{
+    await post('/api/admin/releases/'+enc(item.id)+'/withdraw',{reason:data.reason,confirmEmergency:data.confirmEmergency==='yes'})
+    done('Release withdrawn from the public library.','#/library')
+  },{cancel:true,primary:'danger'}))
+}
+function publicRelease(item) {
+  const url=location.origin+'/'+routeRelease(item.id)
+  const citation=item.author+'. ('+new Date(item.publishedAt).toISOString().slice(0,10)+'). '+item.title+'. Open Margin. '+url
+  const content=div('public-content')
+  const index=h('nav',{class:'contents','aria-label':'Release sections'},kicker('In this release'))
+  function part(title,id,body) {
+    const target=h('section',{class:'release-part',id,tabindex:'-1'},body)
+    index.append(btn(title,()=>{target.focus({preventScroll:true});target.scrollIntoView({block:'start'})},'contents-item'))
+    content.append(target)
+  }
+  const editionCard=(edition,label)=>div('source-card',kicker(label),
+    link(routeRelease(edition.id),'text-link',edition.title,icon('right')),
+    edition.bridged?p('hint','Linked through edition history.'):edition.changeNote?p('prose',edition.changeNote):null)
+  if (item.priorEdition || item.followUpEditions?.length) part('Edition history','editions',[
+    heading(2,'Edition history'),div('edition-list',
+      item.priorEdition&&editionCard(item.priorEdition,'Earlier edition'),
+      (item.followUpEditions||[]).map(edition=>editionCard(edition,'Newer edition')))])
+  if (item.nextCheck) part('Next check','next-check',[kicker('An open invitation to verify'),heading(2,'What to check next'),p('prose',item.nextCheck),contribute(item)])
+  item.documents.forEach((doc,i)=>part(doc.title,'doc-'+i,[kicker('Document '+String(i+1).padStart(2,'0')+' / Revision '+doc.revision),heading(2,doc.title),p('prose',doc.body),
+    documentSources(doc.sourceIds,item.evidence,source=>h('a',{href:routeRelease(item.id)+'?source='+enc(source.id),class:'text-link',
+      onclick:event=>{if(!(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)){event.preventDefault();focusSource(source.id)}}},source.title,icon('right')))]))
+  if (item.evidence.length) part('Evidence','sources',[heading(2,'Evidence'),div('sources',item.evidence.map(entry=>evidenceCard(entry,true)))])
+  part('Cite this release','cite',[heading(2,'Cite this release'),p('citation',citation),
+    div('actions',copyButton(citation,'Copy citation'),citationDownload(item,url))])
+  setPage(item.title,div('section-head release-tools',link('#/library','text-link',icon('left'),'Public library'),
+    div('actions',copyButton(url),btn('Print / PDF',()=>window.print(),'btn small-btn','download'),
+      state.user?.role==='admin'&&btn('Emergency withdrawal',()=>emergencyWithdraw(item),'btn small-btn plain red','lock'))),
+    div('release-head',kicker(icon('globe'),'Public release'),heading(1,item.title),item.summary&&p('prose',item.summary),
+      p('byline',item.author,' · ',date(item.publishedAt),' · ',count(item.documents.length,'document'),' · ',count(item.evidence.length,'source'))),
+    div('reader-grid',index,content))
+}
+
+async function route() {
+  if (dialog.open) {
+    if (!canDismiss()) {
+      history.replaceState(null,'',state.hash || location.pathname)
+      return
+    }
+    closePopup()
+  }
+  state.hash=location.hash
+  const turn=++state.serial
+  const active=()=>turn===state.serial
+  main.setAttribute('aria-busy','true')
+  const pending=setTimeout(()=>{
+    if (active()) {
+      main.replaceChildren(p('loading','Opening…'))
+      main.firstChild.setAttribute('role','status')
+    }
+  },450)
+  try {
+    const session=await request('/api/session')
+    if (!active()) return
+    state.user=session.user
+    state.setupRequired=session.setupRequired
+    const [path,query]=location.hash.slice(1).split('?')
+    const params=new URLSearchParams(query)
+    const q=(params.get('q')||'').slice(0,180)
+    const stage=Object.hasOwn(stages,params.get('stage'))?params.get('stage'):''
+    const next=params.get('next') || ''
+    const returnTo=/^#\/release\/[a-zA-Z0-9_-]{1,128}$/.test(next)?next:''
+    let [view,id,tab,child]=path.split('/').filter(Boolean).map(decodeURIComponent)
+    const defaultView=state.user?'desk':'library'
+    if(!view) view=defaultView
+    if (!state.user && ['desk','projects','contributions'].includes(view)) {
+      state.next=location.hash
+      view=state.setupRequired?'setup':'signin'
+    }
+    if (['signin','register','setup'].includes(view)) {
+      if (state.user) view='desk'
+      else if (state.setupRequired) view='setup'
+      else if (view==='setup') view='signin'
+    }
+    nav(view==='projects'?'desk':view==='release'?'library':view)
+    if (['signin','register','setup'].includes(view)) return auth(view,returnTo)
+    if (view==='contributions') return myContributions()
+    if (view==='library' || view==='desk') {
+      const isDesk=view==='desk'
+      const data=await request((isDesk?'/api/projects':'/api/snapshots')+catalogQuery(q,isDesk?stage:''))
+      if (active()) isDesk?desk(data,q,stage):library(data,q)
+      return
+    }
+    if (id && /^[a-zA-Z0-9_-]{1,128}$/.test(id)) {
+      if (view==='release') {
+        const {snapshot}=await request('/api/snapshots/'+enc(id))
+        if (active()) {
+          publicRelease(snapshot)
+          const source=params.get('source')
+          if (source) focusSource(source)
+        }
+        return
+      }
+      if (view==='projects') {
+        const data=await request(apiProject(id))
+        if (active()) projectPage(data,Object.hasOwn(tabs,tab)?tab:'overview',child)
+        return
+      }
+    }
+    throw Object.assign(new Error('Check the link or return to the library.'),{status:404})
+  } catch(err) {
+    if (active()) failure(err)
+  } finally {clearTimeout(pending)}
+}
+window.addEventListener('hashchange',route)
+window.addEventListener('pageshow',e=>{if(e.persisted)route()})
+route()
