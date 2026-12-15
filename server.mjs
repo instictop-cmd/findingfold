@@ -8,6 +8,7 @@ import { initResearch, handleResearch } from './research.mjs';
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT ?? 3000);
+// Legacy database filename retained so existing local installs keep using their data.
 const dbPath = process.env.DB_PATH || join(import.meta.dirname, 'data', 'open-margin.sqlite');
 const setupKey = process.env.SETUP_KEY || '';
 const production = process.env.NODE_ENV === 'production';
@@ -203,7 +204,7 @@ server.listen(port, host, () => {
   const suffix = bound === 80 ? '' : ':' + bound;
   for (const name of ['localhost', '127.0.0.1', '[::1]']) devHosts.add(name + suffix);
   const address = 'http://' + (host === '::1' ? '[::1]' : host) + suffix;
-  console.log('Open Margin listening on ' + (origin?.origin ?? address));
+  console.log('Findingfold listening on ' + (origin?.origin ?? address));
 });
 function shutdown() {
   server.close(() => db.close());

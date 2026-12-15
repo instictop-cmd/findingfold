@@ -46,6 +46,7 @@ async function main() {
     throw new Error('Usage: node scripts/reset-password.mjs researcher@example.org (password via stdin only)');
   }
   process.umask(0o077);
+  // Legacy database filename retained so existing local installs can be recovered in place.
   const path = process.env.DB_PATH || join(import.meta.dirname, '..', 'data', 'open-margin.sqlite');
   if (!statSync(path, { throwIfNoEntry: false })?.isFile()) {
     throw new Error('No existing workspace database found. Check DB_PATH.');

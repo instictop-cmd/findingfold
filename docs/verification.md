@@ -1,15 +1,20 @@
 # Verification notes
 
-Open Margin is a clean-room, single-instance candidate for a small invite-only pilot. No real workspace or participant data were used in QA. The demo is synthetic.
+Findingfold (formerly Open Margin) is a clean-room, single-instance candidate for a small invite-only pilot. No real workspace or participant data were used in QA. The demo is synthetic.
 
 ## Evidence
 
 - Runtime: Node.js 24.24.0. SQLite files were created in temporary directories; synthetic users signed in through the browser and the HTTP API.
 - API/operations: 23 integration cases passed, covering admission, origin checks, roles, save conflicts and restore, selective publication, private responses, ownership, withdrawal, lineage, room quotas, scoped password recovery and online backup/restore.
+- Rebrand verification: after the rename to Findingfold, `npm run check`, `npm test` (23 passing), `node scripts/preflight.mjs`, and the optional Chromium smoke (`qa/browser-smoke.py`, run with Playwright's Chromium headless shell) were rerun on Node.js 24.24.0. The browser smoke confirmed the Findingfold title, wordmark and footer tagline on the public library, and the new CSL citation publisher, id and filename; no page or console errors were reported. `docs/preview.png` was regenerated from that synthetic demo workspace.
 - HTTPS: local Caddy 2.11.9 with a temporarily trusted loopback certificate and Node in production mode passed health, first-admin setup, Secure/HttpOnly session cookies, invitation, and persistence after restart. Compose configuration and Caddy syntax were validated. This is not evidence of live DNS, ACME issuance, a built container image, or a hosted deployment.
 - Chromium: the synthetic flow reached the library, signed in, opened the workspace and all six content tabs, viewed document history, saved a revision, and published it through the UI. Tested widths 320, 390, 768, 1024 and 1440 CSS px with no page console errors in the checked flow.
 - Local production HTTPS/recovery: the shipped preflight ran successfully. The anonymous staging checker also ran through a real loopback Caddy proxy with a disposable trusted certificate. Target Docker, external DNS/ACME, real multi-user load, and target-host recovery remain separate gates.
 - Review scores and what changed between rounds: [review log](review-log.md).
+
+## Compatibility names
+
+The rename retains legacy Open Margin identifiers for existing data, volumes, sessions and restore paths. The retained names and why they stay are listed in [compatibility with existing Open Margin installs](deploy.md#compatibility-with-existing-open-margin-installs).
 
 ## Release boundaries
 

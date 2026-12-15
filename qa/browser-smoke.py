@@ -3,7 +3,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 root=Path(__file__).resolve().parents[1]
-shots=Path(sys.argv[1] if len(sys.argv)>1 else '/tmp/open-margin-browser-proof').resolve()
+shots=Path(sys.argv[1] if len(sys.argv)>1 else '/tmp/findingfold-browser-proof').resolve()
 shots.mkdir(parents=True,exist_ok=True)
 server=subprocess.Popen(['node','scripts/demo.mjs'],cwd=root,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,bufsize=1)
 sel=selectors.DefaultSelector()
@@ -18,8 +18,8 @@ try:
     if not sel.select(1): continue
     output+=os.read(server.stdout.fileno(),65536).decode('utf-8',errors='replace')
     lines=output.splitlines()
-    matches=re.findall(r'Open Margin listening on (http://127\.0\.0\.1:\d+)',output)
-    if matches and 'Open Margin sample workspace' in output:
+    matches=re.findall(r'Findingfold listening on (http://127\.0\.0\.1:\d+)',output)
+    if matches and 'Findingfold sample workspace' in output:
       origin=matches[-1]
       break
     if server.poll() is not None:break
@@ -35,6 +35,9 @@ try:
     page.on('console',lambda m:errors.append(m.text) if m.type=='error' else None)
     page.goto(origin)
     expect(page.get_by_role('heading',level=1)).to_be_visible()
+    expect(page).to_have_title(re.compile('Findingfold'))
+    expect(page.locator('.brand')).to_contain_text('Findingfold')
+    expect(page.get_by_text('Research others can pick up, check, and build on.',exact=True)).to_be_visible()
     expect(page.get_by_text('A protocol for checking shade',exact=True)).to_be_visible()
     page.screenshot(path=str(shots/'library.png'),animations='disabled',full_page=True)
     releases=page.request.get(origin+'/api/snapshots').json()['snapshots']
@@ -89,6 +92,8 @@ try:
       page.get_by_role('button',name='Download citation (CSL JSON)').click()
     cited=json.loads(Path(citation.value.path()).read_text())[0]
     assert cited['title']=='Browser QA edition' and cited['URL']==browser_release and cited['type']=='report',cited
+    assert cited['publisher']=='Findingfold' and cited['id'].startswith('findingfold-'),cited
+    assert citation.value.suggested_filename.startswith('findingfold-citation-'),citation.value.suggested_filename
     expect(page.get_by_role('link',name='A protocol for checking shade')).to_be_visible()
     page.goto(origin+'/#/release/'+release_id)
     expect(page.get_by_role('link',name='Browser QA edition')).to_be_visible()

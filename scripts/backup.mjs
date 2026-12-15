@@ -1,4 +1,4 @@
-// Only restore trusted Open Margin snapshots, never arbitrary SQLite files.
+// Only restore trusted Findingfold snapshots, never arbitrary SQLite files.
 // Use "-" with a non-interactive pipe to move snapshots across Docker's boundary.
 import { createReadStream, createWriteStream, chmodSync, linkSync, lstatSync,
   mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -10,6 +10,7 @@ const args = process.argv.slice(2);
 const restore = args[0] === '--restore';
 if (restore) args.shift();
 const file = args[0];
+// Legacy database filename and work-directory prefix are retained for existing installs.
 const database = process.env.DB_PATH || join(import.meta.dirname, '..', 'data', 'open-margin.sqlite');
 
 function hasSidecar(path) {
@@ -29,7 +30,7 @@ function validateAndRevoke(path) {
       .all().map(row => row.name));
     for (const name of ['users', 'sessions', 'invitations', 'projects', 'project_members',
       'documents', 'document_revisions', 'evidence', 'threads', 'comments', 'tasks', 'snapshots']) {
-      if (!tables.has(name)) throw new Error('Missing expected Open Margin tables.');
+      if (!tables.has(name)) throw new Error('Missing expected Findingfold tables.');
     }
     if (!db.prepare("SELECT 1 FROM users WHERE role='admin' LIMIT 1").get()) {
       throw new Error('Refusing an uninitialized workspace: no administrator.');

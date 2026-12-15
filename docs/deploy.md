@@ -16,12 +16,29 @@ node scripts/preflight.mjs
 
 The preflight starts the production-mode app on loopback behind a disposable TLS proxy. It trusts the generated certificate only for the test requests. It checks the real HTTPS origin, HSTS, secure session cookies, setup, invitation redemption, restart persistence and the streamed backup/restore path. It uses fictional accounts and temporary files, not your deployment configuration, real database or system trust store. It does not exercise Docker, Caddy or live certificate issuance.
 
+## Compatibility with existing Open Margin installs
+
+Findingfold is the new name for the same project and the same workspace data. There is no rename migration to run, and existing installs keep their data after updating the code. These identifiers intentionally keep their legacy `open-margin` / `margin` names because changing them would detach existing data, volumes or sessions:
+
+| Identifier | Where | Why it stays |
+| --- | --- | --- |
+| Compose project name `open-margin` | `compose.yaml` | Compose derives network and default resource names from it. Keeping it preserves the `workspace`, `certificates` and `proxy_config` volumes and the proxy's certificate state across upgrades. |
+| Default volume name `open-margin-data-01` (and the `open-margin-data-02` restore example) | `.env.example`, this guide | Existing deployments already have a volume with this name. Reusing it keeps the live database mounted instead of starting a blank workspace. |
+| Container data path `/var/lib/open-margin/store/open-margin.sqlite` and mount `/var/lib/open-margin` | `Dockerfile`, `compose.yaml` | Existing named volumes already contain the database at this path. |
+| Local database filename `data/open-margin.sqlite` | `server.mjs`, `scripts/backup.mjs`, `scripts/reset-password.mjs` | Existing local installs, backups and password-recovery commands use this default path. Set `DB_PATH` if you host the database elsewhere. |
+| Session cookies `__Host-margin` and `margin_session` | `auth.mjs` | Keeping the cookie names lets signed-in users stay signed in across the rename. Renaming them would sign everyone out. |
+| Backup scratch prefix `.margin-backup-` | `scripts/backup.mjs` | Temporary working directory inside the destination, removed after each run. No stored snapshot depends on the name. |
+
+New user-facing names do change: the browser title, wordmark, metadata, invitation copy, server startup line (`Findingfold listening on ...`), JSON export filename (`findingfold-<projectId>.json`), and newly downloaded CSL citation publisher, id and filename (`Findingfold`, `findingfold-<snapshotId>`, `findingfold-citation-<snapshotId>.json`). Citations and exports downloaded before the rename remain valid, and nothing in existing databases is rewritten. Database table names and the `DOMAIN`, `SETUP_KEY` and `DATA_VOLUME` environment variable names are unchanged.
+
+If you operate an existing install, keep your current `.env` (including its `DATA_VOLUME`) and Compose project directory as they are. Do not run `docker compose down -v`, point an existing install at a new volume, or change `DB_PATH` just because the product name changed. A fresh install can use the sample `open-margin-data-01` name or choose its own dedicated volume name.
+
 ## First deployment
 
 Use a dedicated Linux host with an encrypted disk, Docker Engine and recent Docker Compose, OpenSSL, curl and a DNS hostname you control. Work from the project root. Use a separate staging host and fictional data for the first run.
 
 1. Point the hostname's A record, and AAAA if used, to this host. Permit TCP 80/443 for [Caddy's certificate issuance and redirects](https://caddyserver.com/docs/automatic-https); UDP 443 is optional for HTTP/3. Do not publish port 3000.
-2. Create a new `.env` using the fields in `.env.example`. Replace the sample hostname below. Use only the hostname, not a URL. Keep this file off Git and out of support logs. Shell variables [override the file](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/), so use a clean shell.
+2. Create a new `.env` using the fields in `.env.example`. Replace the sample hostname below. Use only the hostname, not a URL. Keep this file off Git and out of support logs. Shell variables [override the file](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/), so use a clean shell. The sample volume keeps its legacy `open-margin` prefix so existing installs stay attached to their data ([details](#compatibility-with-existing-open-margin-installs)).
 
 ```sh
 unset DOMAIN SETUP_KEY DATA_VOLUME
@@ -122,7 +139,7 @@ Take a snapshot daily and before upgrades. Allow space for another full database
 (
   set -eu
   umask 077
-  base="$HOME/open-margin-backups"
+  base="$HOME/findingfold-backups"
   mkdir -p "$base"
   chmod 700 "$base"
   run=$(mktemp -d "$base/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
@@ -145,7 +162,7 @@ Only use a trusted snapshot from this application. A checksum detects damage, no
 For a rehearsal without Docker, use a fresh private directory and the matching Node 24 release:
 
 ```sh
-DB_PATH=/secure/rehearsal/open-margin.sqlite node scripts/backup.mjs --restore /secure/workspace.sqlite
+DB_PATH=/secure/rehearsal/findingfold.sqlite node scripts/backup.mjs --restore /secure/workspace.sqlite
 ```
 
 For a Compose cutover, stop public traffic first. If the current app is readable, save a final backup before stopping it. Keep the original volume untouched. Replace the archive path and choose a **new** volume name:

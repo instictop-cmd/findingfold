@@ -1,9 +1,9 @@
 {
-  "name": "open-margin",
+  "name": "findingfold",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A workspace for collaborative, reproducible research.",
+  "description": "A self-hostable research workspace for work others can pick up, check, and build on.",
   "engines": {"node": ">=24.0.0 <26"},
   "scripts": {
     "start": "node server.mjs",

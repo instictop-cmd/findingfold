@@ -14,7 +14,7 @@ probe.listen(0,'127.0.0.1');
 await once(probe,'listening');
 const port=probe.address().port;
 await new Promise((resolve,reject)=>probe.close(error=>error?reject(error):resolve()));
-const temp=await mkdtemp(join(tmpdir(),'open-margin-demo-'));
+const temp=await mkdtemp(join(tmpdir(),'findingfold-demo-'));
 const origin='http://127.0.0.1:'+port;
 const setupKey=randomBytes(24).toString('hex');
 const pass='example-only-3915';
@@ -73,7 +73,7 @@ try {
   await lead(u+'/tasks',{title:'Check how instrument exposure changes the result'});
   const {snapshot}=await lead(u+'/snapshots',{title:'A protocol for checking shade',summary:'A synthetic demo release illustrating what a citation-ready project snapshot might contain. This is not a research finding.',documentIds:[document.id],documentRevisions:{[document.id]:document.revision+1},evidenceIds:[],nextCheck:'Have a second observer repeat both routes in reverse order and check whether sensor exposure changes the apparent difference.',confirmPublic:true});
   await reader('/api/snapshots/'+snapshot.id+'/proposals',{body:'Repeat the same walking route at two matched times and log whether each sensor was shielded. I would compare the paired evidence before claiming a shade effect.',confirmShare:true});
-  console.log('\nOpen Margin sample workspace');
+  console.log('\nFindingfold sample workspace');
   console.log(origin);
   console.log('Sign in as maya@example.test (owner), leo@example.test (editor), or sam@example.test (reader).');
   console.log('Demo password: '+pass);

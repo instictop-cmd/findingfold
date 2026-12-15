@@ -1,4 +1,4 @@
-/* Open Margin • browser client. All values from people and the API are text, never HTML. */
+/* Findingfold • browser client. All values from people and the API are text, never HTML. */
 const main = document.querySelector('#main')
 const header = document.querySelector('#header')
 const dialog = document.querySelector('#dialog')
@@ -137,7 +137,7 @@ function go(hash) {
   else location.hash=hash
 }
 function setPage(title,...elements) {
-  document.title=title+' · Open Margin'
+  document.title=title+' · Findingfold'
   main.replaceChildren(...elements)
   main.removeAttribute('aria-busy')
   if(state.rendered) main.focus({preventScroll:true})
@@ -145,7 +145,7 @@ function setPage(title,...elements) {
   window.scrollTo(0,0)
 }
 function failure(err) {
-  setPage('Unable to open',div('short-page', kicker('Open Margin'),
+  setPage('Unable to open',div('short-page', kicker('Findingfold'),
     heading(1,err.status===404 ? 'Page not found' : 'Couldn’t open this page'),p('muted',err.message),
     div('actions',btn('Try again',()=>route(),'btn primary'),link(state.user?'#/desk':'#/library','btn','Go back home'))))
 }
@@ -171,7 +171,7 @@ function nav(current) {
         } catch(err){ tell(err.message) }
       },'menu-action','left')))
   header.replaceChildren(div('wrap mast',
-    link(user?'#/desk':'#/library','brand',mark(),'Open Margin'),
+    link(user?'#/desk':'#/library','brand',mark(),'Findingfold'),
     h('nav',{'aria-label':'Main'},user && navlink('desk','#/desk','My desk','grid'),navlink('library','#/library','Public library','globe'),
       user&&navlink('contributions','#/contributions','My contributions','chat')),
     div('mast-right',account || link(authHref(),'btn primary small-btn',authText(),icon('right')))))
@@ -295,17 +295,17 @@ function citationDownload(item,url) {
   return btn('Download citation (CSL JSON)',()=>{
     const iso=new Date(item.publishedAt).toISOString().slice(0,10)
     const data=[{
-      id:'open-margin-'+item.id,
+      id:'findingfold-'+item.id,
       type:'report',
       title:item.title,
       author:[{literal:item.author}],
       issued:{'date-parts':[iso.split('-').map(Number)]},
-      publisher:'Open Margin',
+      publisher:'Findingfold',
       URL:url
     }]
     const file=new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json;charset=utf-8'})
     const href=URL.createObjectURL(file)
-    const a=h('a',{href,download:'open-margin-citation-'+item.id+'.json',hidden:true})
+    const a=h('a',{href,download:'findingfold-citation-'+item.id+'.json',hidden:true})
     document.body.append(a)
     a.click()
     a.remove()
@@ -322,7 +322,7 @@ function invite() {
     popup('Invitation ready',div('stack',
       p('muted','Share this privately with '+data.email+'. The code expires in 48 hours and works once. No email has been sent.'),
       field('token','Invite code',{value:token,readonly:true,autocomplete:'off'}),
-      div('actions',copyButton('Join Open Margin at '+href+' using '+data.email+' and this invite code: '+token,'Copy invitation'),
+      div('actions',copyButton('Join Findingfold at '+href+' using '+data.email+' and this invite code: '+token,'Copy invitation'),
         btn('Done',closePopup,'btn primary small-btn'))))
   },{cancel:true}))
 }
@@ -362,7 +362,7 @@ function auth(mode, next) {
     go(target)
   })
   setPage(name,div('auth-grid',
-    div('auth-art',kicker('Open Margin  /  Research workspace'),heading(2,'One question,',h('br'),h('em',{},'many hands.')),plate()),
+    div('auth-art',kicker('Findingfold  /  Research workspace'),heading(2,'One question,',h('br'),h('em',{},'many hands.')),plate()),
     div('auth-panel',heading(1,name),p('muted',text),authForm,
       !setup && p('footnote',login?'Have an invitation? ':'Already a member? ',link((login?'#/register':'#/signin')+returnQuery,'underline',login?'Join workspace':'Sign in')),
       next && link(next,'text-link',icon('left'),'Back to release'),
@@ -1101,7 +1101,7 @@ function emergencyWithdraw(item) {
 }
 function publicRelease(item) {
   const url=location.origin+'/'+routeRelease(item.id)
-  const citation=item.author+'. ('+new Date(item.publishedAt).toISOString().slice(0,10)+'). '+item.title+'. Open Margin. '+url
+  const citation=item.author+'. ('+new Date(item.publishedAt).toISOString().slice(0,10)+'). '+item.title+'. Findingfold. '+url
   const content=div('public-content')
   const index=h('nav',{class:'contents','aria-label':'Release sections'},kicker('In this release'))
   function part(title,id,body) {

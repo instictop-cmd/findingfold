@@ -1,4 +1,4 @@
-# Open Margin · Product brief
+# Findingfold · Product brief
 
 **Every finding should answer two questions for a visitor: “Why do you think that?” and “What can I check?”**
 

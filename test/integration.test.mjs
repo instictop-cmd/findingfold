@@ -19,7 +19,7 @@ const study = {
 };
 
 async function fixture(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'open-margin-test-'));
+  const dir = await mkdtemp(join(tmpdir(), 'findingfold-test-'));
   const setupKey = randomUUID();
   const env = {
     NODE_ENV: 'test', PORT: '0', HOST: '127.0.0.1',
@@ -50,7 +50,7 @@ async function fixture(t) {
       server.stderr.on('data', chunk => { output += chunk; });
       server.stdout.on('data', chunk => {
         output += chunk;
-        const address = output.match(/Open Margin listening on (http:\/\/127\.0\.0\.1:\d+)\r?\n/);
+        const address = output.match(/Findingfold listening on (http:\/\/127\.0\.0\.1:\d+)\r?\n/);
         if (address) {
           clearTimeout(deadline);
           resolve(address[1]);
@@ -162,7 +162,8 @@ test('The app shell serves the local JS and CSS with appropriate content types',
   assert.match(page.headers.get('content-type'), /^text\/html/);
   assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
   const html = await page.text();
-  assert.match(html, /<title>Open Margin<\/title>/);
+  assert.match(html, /<title>Findingfold<\/title>/);
+  assert.match(html, /<span>Findingfold<\/span>/);
   for (const [file, type] of [['/app.js', 'text/javascript'], ['/styles.css', 'text/css']]) {
     assert.ok(html.includes('"' + file + '"'));
     const asset = await fetch(url(file));

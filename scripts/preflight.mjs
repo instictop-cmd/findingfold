@@ -21,7 +21,7 @@ const setupKey = random();
 const admin = { name: 'Fixture Administrator', email: 'admin@example.test', password: random() };
 const peer = { name: 'Fixture Researcher', email: 'member@example.test', password: random() };
 const pending = { name: 'Fixture Pending', email: 'pending@example.test', password: random() };
-const dir = await mkdtemp(join(tmpdir(), 'open-margin-preflight-'));
+const dir = await mkdtemp(join(tmpdir(), 'findingfold-preflight-'));
 const live = join(dir, 'live.sqlite');
 const restored = join(dir, 'restored.sqlite');
 const snapshot = join(dir, 'backup.sqlite');
@@ -85,6 +85,7 @@ function client() {
         assert.ok(response.headers['cache-control']?.includes('no-store'), 'Private responses must not cache');
         const session = response.headers['set-cookie']?.[0];
         if (session) {
+          // Legacy cookie name is intentional and kept stable across the rebrand.
           assert.ok(session.startsWith('__Host-margin='), 'Expected __Host- session cookie');
           const attributes = session.split(';').slice(1).map(item => item.trim().toLowerCase());
           for (const expected of ['secure', 'httponly', 'samesite=lax', 'path=/']) {
@@ -157,7 +158,7 @@ try {
   const keyPath = join(dir, 'local-key.pem');
   const certPath = join(dir, 'local-certificate.pem');
   const openssl = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048',
-    '-nodes', '-days', '1', '-subj', '/CN=Open Margin local preflight',
+    '-nodes', '-days', '1', '-subj', '/CN=Findingfold local preflight',
     '-addext', 'subjectAltName=IP:' + host, '-keyout', keyPath, '-out', certPath],
   { stdio: 'ignore', timeout: 10000 });
   if (openssl.error || openssl.status !== 0) {

@@ -110,6 +110,7 @@ export function initAuth(db, { secure, setupKey, limit }) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS invitation_expiry ON invitations(expires_at);
   `);
+  // Legacy cookie names retained so existing sessions survive the Findingfold rename.
   const cookieName = secure ? '__Host-margin' : 'margin_session';
   const dummySalt = randomBytes(16);
   const dummyPassword = randomBytes(32);

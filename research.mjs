@@ -1024,7 +1024,7 @@ export async function handleResearch(context) {
   }
   if (!result) return false;
   if (method === 'GET' && collection === 'export') {
-    context.res?.setHeader?.('Content-Disposition', `attachment; filename="open-margin-${projectId}.json"`);
+    context.res?.setHeader?.('Content-Disposition', `attachment; filename="findingfold-${projectId}.json"`);
   }
   json(result.data, result.status);
   return true;
