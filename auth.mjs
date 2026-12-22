@@ -1,16 +1,36 @@
+// The local Node server uses scrypt from node:crypto. Workers swap in a
+// portable implementation (Web Crypto PBKDF2) through configureAuthCrypto.
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
-const derive = promisify(scrypt);
 const day = 86_400_000;
 const sessionLifetime = 7 * day;
 const invitationLifetime = 2 * day;
 const token = () => randomBytes(32).toString('base64url');
-const digest = value => createHash('sha256').update(value).digest('hex');
+// Web Crypto hashing is asynchronous on Workers; Node's sync digest stays the default.
+let digest = value => createHash('sha256').update(value).digest('hex');
+// Equality for setup keys. Hashing here is synchronous on Node; Workers use
+// the configured digest, so this helper is only used where digest is sync.
 const constantEqual = (a, b) => timingSafeEqual(Buffer.from(digest(a)), Buffer.from(digest(b)));
 const publicUser = ({ id, name, email, role }) => ({ id, name, email, role });
 const passwordCost = { N: 32768, r: 8, p: 3, maxmem: 48 * 1024 * 1024 };
 let hashing = 0;
+
+const nodeDerive = promisify(scrypt);
+let derivePassword = (password, salt) => nodeDerive(password, salt, 32, passwordCost);
+let comparePassword = (candidate, expected) => timingSafeEqual(candidate, expected);
+let randomSalt = () => randomBytes(16);
+let compareSecret = constantEqual;
+
+// Replace the password primitives when running outside Node. The callback
+// receives functions that create a salt and derive and compare 32-byte keys.
+export function configureAuthCrypto({ salt, derive, compare, hash, compareSecret: compareSecretImpl }) {
+  if (salt) randomSalt = salt;
+  if (derive) derivePassword = derive;
+  if (compare) comparePassword = compare;
+  if (hash) digest = hash;
+  if (compareSecretImpl) compareSecret = compareSecretImpl;
+}
 
 // Bound the number of concurrent, memory-intensive scrypt jobs, even with
 // many distinct client addresses. Never hold a DB transaction across await.
@@ -18,7 +38,7 @@ async function hashPassword(password, salt, fail) {
   if (hashing >= 4) fail(503, 'Sign-in is busy. Please try again shortly.', 'auth_busy');
   hashing++;
   try {
-    return await derive(password, salt, 32, passwordCost);
+    return await derivePassword(password, salt);
   } finally {
     hashing--;
   }
@@ -50,7 +70,10 @@ function newIdentity(input, fail) {
   return { name, email: validEmail(input.email, fail), password: validPassword(input.password, fail) };
 }
 
+// Hosts with synchronous transaction support (Node SQLite, Durable Object
+// SQLite) provide db.transactionSync; the default keeps the original behavior.
 function atomic(db, work) {
+  if (db.transactionSync) return db.transactionSync(work);
   db.exec('BEGIN IMMEDIATE');
   try {
     work();
@@ -68,9 +91,9 @@ export async function resetPassword(db, email, password) {
   validPassword(password, reject);
   const row = db.prepare('SELECT id FROM users WHERE email=?').get(email);
   if (!row) throw new Error('No matching account in this workspace.');
-  const salt = randomBytes(16);
+  const salt = randomSalt();
   const hash = await hashPassword(password, salt, reject);
-  atomic(db, () => {
+  await atomic(db, () => {
     const result = db.prepare('UPDATE users SET salt=?, password_hash=? WHERE id=? AND email=?')
       .run(salt, hash, row.id, email);
     if (result.changes !== 1) throw new Error('Account changed. Try again.');
@@ -78,7 +101,7 @@ export async function resetPassword(db, email, password) {
   });
 }
 
-export function initAuth(db, { secure, setupKey, limit }) {
+export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
@@ -112,77 +135,94 @@ export function initAuth(db, { secure, setupKey, limit }) {
   `);
   // Legacy cookie names retained so existing sessions survive the Findingfold rename.
   const cookieName = secure ? '__Host-margin' : 'margin_session';
-  const dummySalt = randomBytes(16);
+  const dummySalt = randomSalt();
   const dummyPassword = randomBytes(32);
   const needsSetup = () => !db.prepare('SELECT 1 FROM users LIMIT 1').get();
   const account = email => db.prepare('SELECT id FROM users WHERE email=?').get(email);
+  // Node exposes headers as an object; the Fetch API uses a Headers instance.
+  const header = (req, name) => typeof req.headers.get === 'function' ? req.headers.get(name) : req.headers[name];
   const sid = req => {
-    const pair = req.headers.cookie?.split(';').map(c => c.trim()).find(c => c.startsWith(cookieName + '='));
+    const pair = header(req, 'cookie')?.split(';').map(c => c.trim()).find(c => c.startsWith(cookieName + '='));
     const secret = pair?.slice(cookieName.length + 1);
-    return secret && /^[A-Za-z0-9_-]{43}$/.test(secret) ? digest(secret) : '';
+    if (!secret || !/^[A-Za-z0-9_-]{43}$/.test(secret)) return '';
+    return digest(secret);
   };
-  function lookup(req) {
-    const hash = sid(req);
+  async function lookup(req) {
+    const hash = await sid(req);
     if (!hash) return null;
-    return db.prepare(`SELECT u.id, u.name, u.email, u.role FROM users u
+    const user = db.prepare(`SELECT u.id, u.name, u.email, u.role FROM users u
       JOIN sessions s ON s.user_id = u.id WHERE s.digest=? AND s.expires_at>?
       AND NOT EXISTS (SELECT 1 FROM account_suspensions a WHERE a.user_id=u.id)`)
-      .get(hash, Date.now()) ?? null;
+      .get(hash, Date.now());
+    // JSON renders undefined as {}, so a signed-out session must be explicit null.
+    return user ?? null;
   }
 
   function cookie(res, secret) {
     const age = secret ? sessionLifetime / 1000 : 0;
-    res.setHeader('Set-Cookie', [
+    const value = [
       cookieName + '=' + secret, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=' + age,
       ...(secure ? ['Secure'] : []),
-    ].join('; '));
+    ].join('; ');
+    if (typeof res.setHeader === 'function') res.setHeader('Set-Cookie', value);
+    else res.headers.append('Set-Cookie', value);
   }
-  function revoke(req) {
-    db.prepare('DELETE FROM sessions WHERE digest=?').run(sid(req));
+  async function revoke(req) {
+    db.prepare('DELETE FROM sessions WHERE digest=?').run(await sid(req));
   }
-  function createSession(req, id, secret) {
-    revoke(req);
+  // Session writes stay synchronous so they can run inside a transaction; the
+  // digests are prepared before the transaction starts.
+  function createSession(oldDigest, id, secretDigest) {
+    db.prepare('DELETE FROM sessions WHERE digest=?').run(oldDigest);
     const now = Date.now();
     db.prepare('DELETE FROM sessions WHERE expires_at<=?').run(now);
     db.prepare(`DELETE FROM sessions WHERE digest IN
       (SELECT digest FROM sessions WHERE user_id=? ORDER BY expires_at DESC LIMIT -1 OFFSET 11)`).run(id);
     db.prepare('INSERT INTO sessions(digest,user_id,expires_at) VALUES (?,?,?)')
-      .run(digest(secret), id, now + sessionLifetime);
+      .run(secretDigest, id, now + sessionLifetime);
   }
 
-  async function handle({ url, req, res, user, body, fail, json }) {
+  async function handle({ url, req, res, user, body, fail, json: answer }) {
     const path = url.pathname;
     if (path === '/api/session') {
       if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
-      return json({ user, setupRequired: needsSetup() });
+      return answer({ user, setupRequired: needsSetup() });
+    }
+    if (path.startsWith('/api/auth/google')) {
+      if (!google) fail(404, 'College sign-in is not configured.', 'oauth_unavailable');
+      // OAuth routes may answer with a redirect header and no JSON body.
+      const json = (data, status) => { answer(data, status); return true; };
+      return google(req, res, fail, json, url);
     }
     if (!path.startsWith('/api/auth/')) return false;
     if (req.method !== 'POST') fail(405, 'Use POST.', 'method_not_allowed');
     const input = await body();
     if (path === '/api/auth/logout') {
-      revoke(req);
+      await revoke(req);
       cookie(res, '');
-      return json({ ok: true });
+      return answer({ ok: true });
     }
     if (path === '/api/auth/invite') {
       if (!user) fail(401, 'Sign in to invite a researcher.', 'unauthorized');
       if (user.role !== 'admin') fail(403, 'Only admins can invite researchers.', 'forbidden');
       const email = validEmail(input.email, fail);
       const secret = token();
-      atomic(db, () => {
+      const secretDigest = await digest(secret);
+      await atomic(db, () => {
         if (account(email)) fail(409, 'This researcher already has an account.', 'already_member');
         db.prepare('DELETE FROM invitations WHERE expires_at<=?').run(Date.now());
         db.prepare(`INSERT INTO invitations(email,digest,invited_by,expires_at) VALUES(?,?,?,?)
           ON CONFLICT(email) DO UPDATE SET digest=excluded.digest, invited_by=excluded.invited_by,
-          expires_at=excluded.expires_at`).run(email, digest(secret), user.id, Date.now() + invitationLifetime);
+          expires_at=excluded.expires_at`).run(email, secretDigest, user.id, Date.now() + invitationLifetime);
+        onInvitation?.(email, secret, user);
       });
-      return json({ token: secret });
+      return answer({ token: secret });
     }
     if (path === '/api/auth/suspend' || path === '/api/auth/reactivate') {
       if (!user) fail(401, 'Sign in to manage researcher access.', 'unauthorized');
       if (user.role !== 'admin') fail(403, 'Only admins can manage researcher access.', 'forbidden');
       const email = validEmail(input.email, fail);
-      atomic(db, () => {
+      await atomic(db, () => {
         const target = db.prepare("SELECT id FROM users WHERE email=? AND role='member'").get(email);
         if (!target) fail(404, 'No eligible researcher account.', 'researcher_not_found');
         if (path === '/api/auth/suspend') {
@@ -193,42 +233,66 @@ export function initAuth(db, { secure, setupKey, limit }) {
           db.prepare('DELETE FROM account_suspensions WHERE user_id=?').run(target.id);
         }
       });
-      return json({ ok: true });
+      return answer({ ok: true });
     }
     if (path === '/api/auth/login') {
       const email = validEmail(input.email, fail);
-      limit('login:' + digest(email), 10, 5 * 60_000);
+      limit('login:' + email, 10, 5 * 60_000);
       const { password } = input;
       if (typeof password !== 'string' || !password || !password.isWellFormed() || [...password].length > 128) {
         fail(400, 'Enter your password.', 'invalid_password');
       }
       const row = db.prepare('SELECT id,name,email,role,salt,password_hash FROM users WHERE email=?').get(email);
       const candidate = await hashPassword(password, row?.salt ?? dummySalt, fail);
-      if (!timingSafeEqual(candidate, row?.password_hash ?? dummyPassword) || !row) {
+      if (!comparePassword(candidate, row?.password_hash ?? dummyPassword) || !row) {
         fail(401, 'Email or password is incorrect.', 'invalid_credentials');
       }
       const secret = token();
-      atomic(db, () => {
+      const secretDigest = await digest(secret);
+      const oldDigest = await sid(req);
+      await atomic(db, () => {
         // An operator reset or suspension must win against a login in flight.
         if (!db.prepare(`SELECT 1 FROM users u WHERE u.id=? AND u.password_hash=?
           AND NOT EXISTS (SELECT 1 FROM account_suspensions a WHERE a.user_id=u.id)`)
           .get(row.id, row.password_hash)) {
           fail(401, 'Email or password is incorrect.', 'invalid_credentials');
         }
-        createSession(req, row.id, secret);
+        createSession(oldDigest, row.id, secretDigest);
       });
       cookie(res, secret);
-      return json({ user: publicUser(row) });
+      return answer({ user: publicUser(row) });
+    }
+
+    if (path === '/api/auth/password') {
+      if (!user) fail(401, 'Sign in to change your password.', 'unauthorized');
+      const row = db.prepare('SELECT salt, password_hash FROM users WHERE id=?').get(user.id);
+      if (!row) fail(401, 'Sign in again to change your password.', 'unauthorized');
+      const candidate = await hashPassword(String(input.currentPassword ?? ''), row.salt, fail);
+      if (!comparePassword(candidate, row.password_hash)) {
+        fail(401, 'Your current password is incorrect.', 'invalid_credentials');
+      }
+      const password = validPassword(input.newPassword, fail);
+      const salt = randomSalt();
+      const hash = await hashPassword(password, salt, fail);
+      await atomic(db, () => {
+        const changed = db.prepare('UPDATE users SET salt=?, password_hash=? WHERE id=? AND password_hash=?')
+          .run(salt, hash, user.id, row.password_hash);
+        if (changed.changes !== 1) fail(409, 'The account changed. Try again.', 'account_changed');
+        // Other devices must sign in again with the new password.
+        db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
+      });
+      cookie(res, '');
+      return answer({ ok: true });
     }
 
     const setup = path === '/api/auth/setup';
     if (!setup && path !== '/api/auth/register') return false;
     const { name, email, password } = newIdentity(input, fail);
-    const inviteHash = digest(typeof input.token === 'string' ? input.token.trim() : '');
+    const inviteHash = await digest(typeof input.token === 'string' ? input.token.trim() : '');
     function checkAdmission() {
       if (setup) {
         if (!needsSetup()) fail(409, 'The workspace has already been set up.', 'already_configured');
-        if (setupKey && (typeof input.setupKey !== 'string' || !constantEqual(input.setupKey, setupKey))) {
+        if (setupKey && (typeof input.setupKey !== 'string' || !compareSecret(input.setupKey, setupKey))) {
           fail(403, 'The setup key is incorrect.', 'invalid_setup_key');
         }
       } else {
@@ -240,20 +304,22 @@ export function initAuth(db, { secure, setupKey, limit }) {
       }
     }
     checkAdmission();
-    const salt = randomBytes(16);
+    const salt = randomSalt();
     const hash = await hashPassword(password, salt, fail);
     const identity = { id: randomUUID(), name, email, role: setup ? 'admin' : 'member' };
     const secret = token();
-    atomic(db, () => {
+    const secretDigest = await digest(secret);
+    const oldDigest = await sid(req);
+    await atomic(db, () => {
       // Admission may have changed while scrypt ran; consume it exactly once.
       checkAdmission();
       if (!setup) db.prepare('DELETE FROM invitations WHERE digest=?').run(inviteHash);
       db.prepare('INSERT INTO users(id,name,email,role,salt,password_hash,created_at) VALUES(?,?,?,?,?,?,?)')
         .run(identity.id, name, email, identity.role, salt, hash, Date.now());
-      createSession(req, identity.id, secret);
+      createSession(oldDigest, identity.id, secretDigest);
     });
     cookie(res, secret);
-    return json({ user: identity });
+    return answer({ user: identity });
   }
-  return { lookup, handle };
+  return { lookup, handle, onSessionCreated: createSession };
 }

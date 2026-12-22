@@ -219,6 +219,8 @@ export function initResearch(db) {
 }
 
 function transaction(db, writing, action) {
+  // Durable Object SQLite exposes synchronous transactions; other hosts use SQL.
+  if (db.transactionSync) return db.transactionSync(action);
   db.exec(writing ? 'BEGIN IMMEDIATE' : 'BEGIN');
   try {
     const result = action();
@@ -856,6 +858,7 @@ function personalProposals(ctx) {
   if (total.count >= 100) ctx.fail(409, 'This release has reached its contribution limit.', 'proposal_limit');
   db.prepare(`INSERT INTO proposals (id,snapshot_id,author_id,body,url,created_at)
     VALUES (?,?,?,?,?,?)`).run(randomUUID(), snapshotId, user.id, body, url, now());
+  ctx.notify?.({ kind: 'contribution', snapshotId, body });
   return created({ proposal: own.get(snapshotId, user.id) });
 }
 
@@ -877,6 +880,7 @@ function ownerProposals(ctx) {
   const decision = field(ctx, 'decision', 2000);
   db.prepare(`UPDATE proposals SET status=?, decision=?, decided_at=?, decided_by=?
     WHERE id=? AND status='pending'`).run(status, decision, now(), user.id, key);
+  ctx.notify?.({ kind: 'decision', proposalId: key, status, decision });
   return ok({ proposal: select.get(projectId, key) });
 }
 
@@ -1004,7 +1008,8 @@ export async function handleResearch(context) {
   }
   if (!/^\/api\/(?:projects|snapshots)(?:\/[a-zA-Z0-9_-]{1,128}){0,4}$/u.test(url.pathname)) return false;
   const [, , resource, projectId, collection, key, operation] = url.pathname.split('/');
-  const ctx = { db, url, user, fail, method, projectId, collection, key, operation };
+  // Carry host-provided hooks (for example notifications) into the route context.
+  const ctx = { ...context, db, url, user, fail, method, projectId, collection, key, operation };
 
   let result;
   if (resource === 'snapshots') {
@@ -1024,7 +1029,9 @@ export async function handleResearch(context) {
   }
   if (!result) return false;
   if (method === 'GET' && collection === 'export') {
-    context.res?.setHeader?.('Content-Disposition', `attachment; filename="findingfold-${projectId}.json"`);
+    const value = `attachment; filename="findingfold-${projectId}.json"`;
+    if (typeof context.res?.setHeader === 'function') context.res.setHeader('Content-Disposition', value);
+    else context.res?.headers?.set?.('Content-Disposition', value);
   }
   json(result.data, result.status);
   return true;

@@ -1,0 +1,43 @@
+name = "findingfold"
+main = "worker/index.mjs"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# The Worker handles every request so security headers apply to pages and API.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+# One Durable Object holds the workspace SQLite database.
+[[durable_objects.bindings]]
+name = "WORKSPACE"
+class_name = "Workspace"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Workspace"]
+
+[observability]
+enabled = true
+
+# Deliver queued email (invitations, decisions, password resets).
+[triggers]
+crons = ["*/10 * * * *"]
+
+[vars]
+APP_ORIGIN = "https://findingfold.instictop.workers.dev"
+ALLOWED_EMAIL_DOMAINS = "srmap.edu.in"
+
+[env.staging]
+name = "findingfold-staging"
+
+[env.staging.vars]
+APP_ORIGIN = "https://staging.example.org"
+ALLOWED_EMAIL_DOMAINS = "srmap.edu.in"
+
+# Add an [env.staging.r2_buckets] block and the production equivalents when the
+# attachment work lands:
+# [[env.staging.r2_buckets]]
+# binding = "FILES"
+# bucket_name = "findingfold-files-staging"

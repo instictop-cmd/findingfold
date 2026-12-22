@@ -9,7 +9,7 @@ const tabs = {
   overview:['Overview','grid'], notebook:['Notebook','book'], evidence:['Evidence','link'],
   discussion:['Discussion','chat'], tasks:['Tasks','check'], people:['People','people'], releases:['Releases','globe']
 }
-const state = {user:null, setupRequired:false, serial:0, next:null}
+const state = {user:null, setupRequired:false, google:false, serial:0, next:null}
 const enc = encodeURIComponent
 const dateFormat = new Intl.DateTimeFormat('en', {day:'numeric', month:'short', year:'numeric'})
 const timestamp = new Intl.DateTimeFormat('en', {day:'numeric', month:'short', year:'numeric', hour:'numeric', minute:'2-digit'})
@@ -157,6 +157,7 @@ function nav(current) {
   const account=user && h('details',{class:'account'},
     h('summary',{'aria-label':'Account menu'},span('avatar',initials(user.name)),span('nav-name',user.name),icon('down')),
     div('account-menu',h('strong',{},user.name),p('muted',user.email),pill(user.role),
+      btn('Change password',()=>{ account.open=false; changePassword() },'menu-action','lock'),
       user.role==='admin' && btn('Invite researcher',()=>{ account.open=false; invite() },'menu-action','people'),
       user.role==='admin' && btn('Manage accounts',()=>{ account.open=false; manageAccounts() },'menu-action','lock'),
       btn('Sign out',async()=>{
@@ -173,7 +174,8 @@ function nav(current) {
   header.replaceChildren(div('wrap mast',
     link(user?'#/desk':'#/library','brand',mark(),'Findingfold'),
     h('nav',{'aria-label':'Main'},user && navlink('desk','#/desk','My desk','grid'),navlink('library','#/library','Public library','globe'),
-      user&&navlink('contributions','#/contributions','My contributions','chat')),
+      user&&navlink('contributions','#/contributions','My contributions','chat'),
+      user&&navlink('notifications','#/notifications','Notices','clock')),
     div('mast-right',account || link(authHref(),'btn primary small-btn',authText(),icon('right')))))
 }
 document.addEventListener('click',event=>{
@@ -312,6 +314,18 @@ function citationDownload(item,url) {
     setTimeout(()=>URL.revokeObjectURL(href),10000)
   },'btn small-btn','download')
 }
+function changePassword() {
+  popup('Change password',form([
+    field('currentPassword','Current password',{type:'password',autocomplete:'current-password',maxlength:128}),
+    field('newPassword','New password',{type:'password',autocomplete:'new-password',minlength:12,maxlength:128,help:'Use 12–128 characters.'})
+  ],'Save new password',async data=>{
+    await post('/api/auth/password',data)
+    closePopup()
+    state.user=null
+    go('#/signin')
+    tell('Password changed. Sign in again.')
+  },{cancel:true}))
+}
 function invite() {
   popup('Invite a researcher',form([
     p('muted','Create a one-time code for a new workspace account. You’ll share it yourself. Project access is granted separately.'),
@@ -342,6 +356,36 @@ function manageAccounts() {
     done(data.action==='suspend'?'Researcher access suspended.':'Researcher access restored.')
   },{cancel:true}))
 }
+function collegeSignIn(next) {
+  const start='/api/auth/google/start'
+  const button=btn('Continue with college email',async event=>{
+    const button=event.currentTarget
+    button.disabled=true
+    try {
+      const {redirect}=await post(start,{})
+      location.assign(redirect)
+    } catch(err) {
+      button.disabled=false
+      tell(err.message)
+    }
+  },'btn primary')
+  return div('college-signin',button,
+    p('hint','Use your college Google account. Ask an administrator if you have no account yet.'),
+    next&&link(next,'text-link',icon('left'),'Back to release'))
+}
+function resetPassword(token) {
+  setPage('Reset password',div('auth-grid',
+    div('auth-art',kicker('Findingfold  /  Research workspace'),heading(2,'Choose a new',h('br'),h('em',{},'password.')),plate()),
+    div('auth-panel',heading(1,'Reset password'),p('muted','Use the link from your email within 30 minutes.'),
+      form([field('password','New password',{type:'password',autocomplete:'new-password',minlength:12,maxlength:128,help:'Use 12–128 characters.'})],
+        'Save new password',async data=>{
+          await post('/api/auth/password-reset/confirm',{token,password:data.password})
+          state.user=null
+          go('#/signin')
+          tell('Password changed. Sign in again.')
+        }),
+      link('#/signin','text-link',icon('left'),'Back to sign in'))))
+}
 function auth(mode, next) {
   const setup=mode==='setup',login=mode==='signin'
   const returnQuery=next?'?next='+enc(next):''
@@ -363,7 +407,7 @@ function auth(mode, next) {
   })
   setPage(name,div('auth-grid',
     div('auth-art',kicker('Findingfold  /  Research workspace'),heading(2,'One question,',h('br'),h('em',{},'many hands.')),plate()),
-    div('auth-panel',heading(1,name),p('muted',text),authForm,
+    div('auth-panel',heading(1,name),p('muted',text),login&&state.google&&collegeSignIn(next),!login&&authForm,
       !setup && p('footnote',login?'Have an invitation? ':'Already a member? ',link((login?'#/register':'#/signin')+returnQuery,'underline',login?'Join workspace':'Sign in')),
       next && link(next,'text-link',icon('left'),'Back to release'),
       link('#/library','text-link',icon('left'),'Public library'))))
@@ -1046,6 +1090,22 @@ function proposalInbox(ctx) {
     sectionTitle('Private contributions','Readers can send observations or evidence in reply to a published next check. The response and decision are not public.'),
     proposalPane(path,render,'Couldn’t load private contributions. You can still manage releases above.'))
 }
+async function notices() {
+  const data=await request('/api/notifications')
+  const mark=async(id)=>{
+    await post('/api/notifications/'+(id||'read'),{})
+    route()
+  }
+  const rows=data.notifications.map(item=>h('article',{class:'proposal-card'+(item.readAt?'':' unread')},
+    div('source-top',heading(3,item.kind.replaceAll('_',' ')),!item.readAt&&pill('New')),
+    p('prose',item.body),p('tiny',date(item.createdAt,true)),
+    div('actions',item.href&&link(item.href,'text-link','Open',icon('right')),
+      !item.readAt&&btn('Mark read',()=>mark(item.id),'btn small-btn'))))
+  setPage('Notices',div('receipt-head',kicker('Private to you'),heading(1,'Notices'),
+    p('lead','Responses to your contributions and work waiting on your review.')),
+    data.unread?div('actions',btn('Mark all read',()=>mark(),'btn small-btn')):null,
+    rows.length?div('proposal-entries',rows):empty('check','No notices yet','You will see updates here when a contribution is sent or decided.'))
+}
 function myContributions() {
   const render=items=>items.length?items.map(item=>proposalCard(item,'receipt')) :
     empty('chat','No contributions yet','If a release suggests something to check, you can send the project owner your observations and see their decision here.',
@@ -1150,10 +1210,11 @@ async function route() {
     }
   },450)
   try {
-    const session=await request('/api/session')
+    const [session,config]=await Promise.all([request('/api/session'),request('/api/auth/config')])
     if (!active()) return
     state.user=session.user
     state.setupRequired=session.setupRequired
+    state.google=config.google===true
     const [path,query]=location.hash.slice(1).split('?')
     const params=new URLSearchParams(query)
     const q=(params.get('q')||'').slice(0,180)
@@ -1173,8 +1234,10 @@ async function route() {
       else if (view==='setup') view='signin'
     }
     nav(view==='projects'?'desk':view==='release'?'library':view)
+    if (view==='reset') return resetPassword(params.get('token') || '')
     if (['signin','register','setup'].includes(view)) return auth(view,returnTo)
     if (view==='contributions') return myContributions()
+    if (view==='notifications') return notices()
     if (view==='library' || view==='desk') {
       const isDesk=view==='desk'
       const data=await request((isDesk?'/api/projects':'/api/snapshots')+catalogQuery(q,isDesk?stage:''))

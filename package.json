@@ -4,11 +4,19 @@
   "private": true,
   "type": "module",
   "description": "A self-hostable research workspace for work others can pick up, check, and build on.",
-  "engines": {"node": ">=24.0.0 <26"},
+  "engines": {
+    "node": ">=24.0.0 <26"
+  },
   "scripts": {
     "start": "node server.mjs",
     "demo": "node scripts/demo.mjs",
-    "test": "node --test",
-    "check": "node scripts/check.mjs"
+    "test": "node --test --test-concurrency=1",
+    "check": "node scripts/check.mjs",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "worker:test": "node --test --test-concurrency=1 test/worker.test.mjs test/worker-workspace.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.176.2"
   }
 }

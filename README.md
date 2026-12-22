@@ -60,7 +60,9 @@ The optional Chromium browser smoke test is documented in [verification notes](d
 
 ## Deployment, backup, and documentation
 
-Findingfold is a **self-hostable pilot**: this repository does not deploy or host an instance for you. For a single-host pilot with one app process, a local persistent disk, and SQLite, see [deployment and operations](docs/deploy.md). It covers the HTTPS origin, Docker Compose and Caddy configuration, running behind an existing private gateway, a staging acceptance worksheet, and pilot growth limits.
+Findingfold is a **self-hostable pilot**: this repository does not deploy or host an instance for you. For a single-host pilot with one app process, a local persistent disk, and SQLite, see [deployment and operations](docs/deploy.md). To run it on Cloudflare Workers with a Durable Object workspace database and college Google Workspace sign-in, see [deploying on Cloudflare](docs/cloudflare.md).
+
+For a friends pilot before any launch, see the [pilot playbook](docs/pilot-playbook.md). The deployment guide covers the HTTPS origin, Docker Compose and Caddy configuration, running behind an existing private gateway, a staging acceptance worksheet, and pilot growth limits.
 
 - Backups and restores: [back up without stopping the app](docs/deploy.md#back-up-without-stopping-the-app) and [restore and reconcile](docs/deploy.md#restore-and-reconcile).
 - Design rationale: [product brief](docs/product-brief.md).

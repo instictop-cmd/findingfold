@@ -172,7 +172,7 @@ async function serve(req, res) {
       if (url.pathname.startsWith('/api/auth/')) limit('auth:' + peer, 60, 60_000);
       input = await readBody(req);
     }
-    const ctx = { db, req, res, url, user: auth.lookup(req), json, body: async () => input, fail };
+    const ctx = { db, req, res, url, user: await auth.lookup(req), json, body: async () => input, fail };
     if (await auth.handle(ctx)) return;
     if (await handleResearch(ctx)) return;
     fail(404, 'Not found.', 'not_found');
