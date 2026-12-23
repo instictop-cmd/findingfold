@@ -192,6 +192,20 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
       if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
       return answer({ google: Boolean(google), setupRequired: needsSetup() });
     }
+    if (path === '/api/admin/dashboard') {
+      if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
+      if (!user) fail(401, 'Sign in to open the admin dashboard.', 'unauthorized');
+      if (user.role !== 'admin') fail(403, 'Only workspace admins can open the admin dashboard.', 'forbidden');
+      const users = db.prepare(`SELECT u.id, u.name, u.email, u.role, u.created_at AS createdAt,
+          EXISTS(SELECT 1 FROM account_suspensions a WHERE a.user_id=u.id) AS suspended,
+          (SELECT count(*) FROM project_members m WHERE m.user_id=u.id) AS projectCount
+        FROM users u ORDER BY CASE u.role WHEN 'admin' THEN 0 ELSE 1 END, u.created_at, u.id`).all()
+        .map(row => ({ ...row, suspended: Boolean(row.suspended) }));
+      const invitations = db.prepare(`SELECT i.email, i.expires_at AS expiresAt, u.name AS invitedBy
+        FROM invitations i JOIN users u ON u.id=i.invited_by
+        WHERE i.expires_at>? ORDER BY i.expires_at, i.email`).all(Date.now());
+      return answer({ users, invitations });
+    }
     if (path.startsWith('/api/auth/google')) {
       if (!google) fail(404, 'College sign-in is not configured.', 'oauth_unavailable');
       // OAuth routes may answer with a redirect header and no JSON body.

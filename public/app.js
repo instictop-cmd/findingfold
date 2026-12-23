@@ -159,7 +159,7 @@ function nav(current) {
     div('account-menu',h('strong',{},user.name),p('muted',user.email),pill(user.role),
       btn('Change password',()=>{ account.open=false; changePassword() },'menu-action','lock'),
       user.role==='admin' && btn('Invite researcher',()=>{ account.open=false; invite() },'menu-action','people'),
-      user.role==='admin' && btn('Manage accounts',()=>{ account.open=false; manageAccounts() },'menu-action','lock'),
+      user.role==='admin' && btn('Admin dashboard',()=>{ account.open=false; go('#/admin') },'menu-action','lock'),
       btn('Sign out',async()=>{
         account.open=false
         try {
@@ -175,7 +175,8 @@ function nav(current) {
     link(user?'#/desk':'#/library','brand',mark(),'Findingfold'),
     h('nav',{'aria-label':'Main'},user && navlink('desk','#/desk','My desk','grid'),navlink('library','#/library','Public library','globe'),
       user&&navlink('contributions','#/contributions','My contributions','chat'),
-      user&&navlink('notifications','#/notifications','Notices','clock')),
+      user&&navlink('notifications','#/notifications','Notices','clock'),
+      user?.role==='admin'&&navlink('admin','#/admin','Admin','people')),
     div('mast-right',account || link(authHref(),'btn primary small-btn',authText(),icon('right')))))
 }
 document.addEventListener('click',event=>{
@@ -337,24 +338,35 @@ function invite() {
       p('muted','Share this privately with '+data.email+'. The code expires in 48 hours and works once. No email has been sent.'),
       field('token','Invite code',{value:token,readonly:true,autocomplete:'off'}),
       div('actions',copyButton('Join Findingfold at '+href+' using '+data.email+' and this invite code: '+token,'Copy invitation'),
-        btn('Done',closePopup,'btn primary small-btn'))))
+        btn('Done',()=>done('Invitation created.'),'btn primary small-btn'))))
   },{cancel:true}))
 }
-function manageAccounts() {
-  const email=field('email','Account email',{type:'email',maxlength:254,autocomplete:'off'})
-  const action=field('action','Change access',{choices:{suspend:'Suspend access',reactivate:'Restore access'},value:'suspend'})
-  const confirm=checkbox('confirm','yes','Apply this change to the researcher account above.',true)
-  const reset=()=>{confirm.querySelector('input').checked=false}
-  email.addEventListener('input',reset)
-  action.addEventListener('change',reset)
-  popup('Manage researcher access',form([
-    p('muted','Suspending a member signs them out and blocks sign-in. Their work and project memberships stay intact. Restoring access lets them sign in again.'),
-    email,action,confirm
-  ],'Apply access change',async data=>{
-    if(!['suspend','reactivate'].includes(data.action)||data.confirm!=='yes')throw new Error('Choose an access change and confirm it.')
-    await post('/api/auth/'+data.action,{email:data.email})
-    done(data.action==='suspend'?'Researcher access suspended.':'Researcher access restored.')
-  },{cancel:true}))
+async function adminPage() {
+  const {users,invitations}=await request('/api/admin/dashboard')
+  const toggleAccess=user=>confirmAction(user.suspended?'Restore access?':'Suspend access?',user.suspended?
+    user.name+' will be able to sign in again. They will need to sign in again on every device.':
+    user.name+' will be signed out and blocked from signing in. Their projects, memberships, and work stay intact.',
+    user.suspended?'Restore access':'Suspend access',async()=>{
+      await post('/api/auth/'+(user.suspended?'reactivate':'suspend'),{email:user.email})
+      done(user.suspended?'Researcher access restored.':'Researcher access suspended.')
+    },!user.suspended)
+  setPage('Admin dashboard',
+    sectionTitle('Admin dashboard','Manage workspace accounts and invitations.',
+      btn('Invite researcher',invite,'btn primary','people')),
+    div('admin-block',sectionTitle('All accounts',count(users.length,'account')+' in this workspace.')),
+    div('members',users.map(user=>div('person',span('avatar',initials(user.name)),
+      div('person-name',h('strong',{},user.name,user.id===state.user.id?' (you)':''),
+        p('tiny',user.email+' · joined '+date(user.createdAt)+' · '+count(user.projectCount,'project'))),
+      user.role==='admin'?pill('Admin'):[
+        pill(user.suspended?'Suspended':'Active'),
+        btn(user.suspended?'Restore access':'Suspend access',()=>toggleAccess(user),'btn small-btn')
+      ]))),
+    div('admin-block',sectionTitle('Pending invitations','Unused invitation codes that have not expired yet.')),
+    invitations.length?div('members',invitations.map(invitation=>div('person',span('avatar',icon('people')),
+      div('person-name',h('strong',{},invitation.email),
+        p('tiny','Invited by '+invitation.invitedBy+' · expires '+date(invitation.expiresAt,true))),
+      pill('Pending')))):
+      empty('people','No pending invitations','Create an invitation when you want to add someone manually.'))
 }
 function collegeSignIn(next) {
   const start='/api/auth/google/start'
@@ -1224,7 +1236,7 @@ async function route() {
     let [view,id,tab,child]=path.split('/').filter(Boolean).map(decodeURIComponent)
     const defaultView=state.user?'desk':'library'
     if(!view) view=defaultView
-    if (!state.user && ['desk','projects','contributions'].includes(view)) {
+    if (!state.user && ['desk','projects','contributions','admin'].includes(view)) {
       state.next=location.hash
       view=state.setupRequired?'setup':'signin'
     }
@@ -1235,6 +1247,10 @@ async function route() {
     }
     nav(view==='projects'?'desk':view==='release'?'library':view)
     if (view==='reset') return resetPassword(params.get('token') || '')
+    if (view==='admin') {
+      if (state.user?.role!=='admin') throw Object.assign(new Error('Only workspace admins can open the admin dashboard.'),{status:403})
+      return adminPage()
+    }
     if (['signin','register','setup'].includes(view)) return auth(view,returnTo)
     if (view==='contributions') return myContributions()
     if (view==='notifications') return notices()

@@ -180,6 +180,28 @@ test('The local browser client can read auth config with GET', async t => {
   assert.deepEqual(await response.json(), { google: false, setupRequired: true });
 });
 
+test('Admins can see the full user list, pending invitations, and manage access from the dashboard', async t => {
+  const { owner, client, invite } = await workspace(t);
+  const guest = client();
+  const { collaborator: member } = await invite('editor');
+  await guest.get('/admin/dashboard', 401);
+  await member.get('/admin/dashboard', 403);
+  await owner.post('/auth/invite', { email: 'pending@example.test' });
+  const initial = await owner.get('/admin/dashboard');
+  assert.equal(initial.users.length, 2);
+  assert.equal(initial.users.filter(user => user.role === 'admin').length, 1);
+  const adminRow = initial.users.find(user => user.email === admin.email);
+  assert.equal(adminRow.projectCount, 1);
+  assert.equal(adminRow.suspended, false);
+  assert.equal(initial.users.find(user => user.email === peer.email).projectCount, 1);
+  assert.deepEqual(initial.invitations.map(item => item.email), ['pending@example.test']);
+  assert.equal(initial.invitations[0].invitedBy, admin.name);
+  await owner.post('/auth/suspend', { email: peer.email });
+  assert.equal((await owner.get('/admin/dashboard')).users.find(user => user.email === peer.email).suspended, true);
+  await owner.post('/auth/reactivate', { email: peer.email });
+  assert.equal((await owner.get('/admin/dashboard')).users.find(user => user.email === peer.email).suspended, false);
+});
+
 test('Mutations require both the workspace origin and a JSON request', async t => {
   const { url, client } = await fixture(t);
   const target = url('/api/auth/logout');
