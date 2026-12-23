@@ -751,13 +751,40 @@ function focusSource(id) {
     return
   }
 }
+function fileSize(bytes) {
+  if(!bytes) return '0 B'
+  if(bytes<1024) return bytes+' B'
+  if(bytes<1024*1024) return (bytes/1024).toFixed(bytes<10240?1:0)+' KB'
+  return (bytes/(1024*1024)).toFixed(1)+' MB'
+}
+function fileToBase64(file) {
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader()
+    reader.onload=()=>{const result=String(reader.result||'');resolve(result.slice(result.indexOf(',')+1))}
+    reader.onerror=()=>reject(new Error('Could not read the selected file.'))
+    reader.readAsDataURL(file)
+  })
+}
+async function downloadEvidenceFile(item) {
+  try {
+    const {file}=await request(item.fileUrl)
+    const raw=atob(file.data),bytes=new Uint8Array(raw.length)
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
+    const href=URL.createObjectURL(new Blob([bytes],{type:file.type||'application/octet-stream'}))
+    const a=h('a',{href,download:file.name,hidden:true})
+    document.body.append(a);a.click();a.remove()
+    setTimeout(()=>URL.revokeObjectURL(href),5000)
+  } catch(err) { tell(err.message) }
+}
 function evidenceCard(item,publicView=false,showFullUrl=false) {
   const url=safeUrl(item.url)
   const stance=Object.hasOwn(stances,item.stance)?item.stance:'context'
   return h('article',{class:'source-card',id:'source-'+item.id,tabindex:'-1'},
     div('source-top',span('stance '+stance,span('dot '+stance),stances[stance]),!publicView&&span('tiny',byline(item))),
     heading(3,url?h('a',{href:url.href,target:'_blank',rel:'noopener noreferrer'},item.title,' ',icon('upRight')):item.title),
-    p('source-url',url&&!showFullUrl?url.host:item.url),item.note&&p('prose',item.note))
+    url&&p('source-url',!showFullUrl?url.host:item.url),
+    item.fileName&&div('source-file',btn('Download '+item.fileName+' ('+fileSize(item.fileSize)+')',()=>downloadEvidenceFile(item),'text-link','download')),
+    item.note&&p('prose',item.note))
 }
 function evidence(ctx,filter) {
   const {write,evidence:items,to}=ctx
@@ -768,17 +795,25 @@ function evidence(ctx,filter) {
       span('count',key?items.filter(x=>x.stance===key).length:items.length))))
   return [sectionTitle('Evidence','Track how each source relates to your question.',write&&btn('Add evidence',()=>evidenceEditor(ctx),'btn primary','plus')),
     items.length>0&&filters,selected.length?div('sources',selected.map(item=>evidenceCard(item))):
-      empty('link',active?'No sources in this category':'No evidence yet',active?'Select another category or return to all evidence.':'Add a source URL and note why it matters.')]
+      empty('link',active?'No sources in this category':'No evidence yet',active?'Select another category or return to all evidence.':'Add a source link or upload a file and note why it matters.')]
 }
 function evidenceEditor(ctx) {
   popup('Add evidence',form([
     field('title','Source title',{maxlength:180}),
-    field('url','Source URL',{type:'url',maxlength:2048,placeholder:'https://',help:'Use a public link without sign-in details.'}),
+    field('url','Source URL (optional with a file)',{required:false,type:'url',maxlength:2048,placeholder:'https://',help:'Use a public link without sign-in details, or upload a file below.'}),
+    field('file','Upload file (optional)',{required:false,type:'file',accept:'.pdf,.png,.jpg,.jpeg,.webp,.gif,.csv,.tsv,.txt,.json,.xlsx,.xls,.zip',
+      help:'PDF, image, dataset, Excel, or ZIP file up to 5 MB.'}),
     field('stance','How does this relate to your answer?',{choices:stances,value:'context'}),
     field('note','Research note (optional)',{required:false,type:'textarea',maxlength:5000,placeholder:'What did you learn from this source?'})
-  ],'Save evidence',async data=>{
-    if (!safeUrl(data.url)) throw new Error('Enter an HTTP or HTTPS link without a username or password.')
-    await post(ctx.base+'/evidence',data)
+  ],'Save evidence',async values=>{
+    const url=String(values.url||'').trim()
+    const file=typeof File!=='undefined'&&values.file instanceof File&&values.file.size>0?values.file:null
+    if (!url&&!file) throw new Error('Add a source URL or upload a file.')
+    if (url&&!safeUrl(url)) throw new Error('Enter an HTTP or HTTPS link without a username or password.')
+    if (file&&file.size>5*1024*1024) throw new Error('Files can be up to 5 MB.')
+    const payload={title:values.title,url,stance:values.stance,note:values.note||''}
+    if (file) payload.file={name:file.name,type:file.type||'',data:await fileToBase64(file)}
+    await post(ctx.base+'/evidence',payload)
     done('Evidence added.',ctx.to('evidence'))
   },{cancel:true}))
 }
@@ -924,7 +959,7 @@ function releaseOptions(ctx) {
   const documents=ctx.documents.map(doc=>
     checkbox('documentIds',doc.id,[h('strong',{},doc.title),span('tiny','Revision '+doc.revision)]))
   const evidence=ctx.evidence.map(item=>
-    checkbox('evidenceIds',item.id,[h('strong',{},item.title),span('tiny',stances[item.stance]+' · '+(safeUrl(item.url)?.host||item.url))]))
+    checkbox('evidenceIds',item.id,[h('strong',{},item.title),span('tiny',stances[item.stance]+' · '+(safeUrl(item.url)?.host||item.fileName||'Uploaded file'))]))
   const confirm=checkbox('confirmPublic','yes','I have permission to publish the selected material and understand that anyone can read and copy it.',true)
   const check=confirm.querySelector('input')
   const urlCheck=checkbox('confirmSourceParams','yes','I reviewed the full URLs and chose to publish their parameters and fragments.')

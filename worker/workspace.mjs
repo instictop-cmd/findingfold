@@ -10,7 +10,7 @@ import { deliverEmail, initEmail, queueEmail } from './email.mjs';
 import { createGoogleAuth } from './google.mjs';
 import { handleNotifications, initNotifications, notify } from './notifications.mjs';
 import { openDoDb } from './do-db.mjs';
-import { RequestError, checkOrigin, errorResponse, fail, jsonResponse, readBody, securityHeaders } from './http.mjs';
+import { RequestError, checkOrigin, errorResponse, fail, jsonResponse, readBody, requestBodyLimit, securityHeaders } from './http.mjs';
 
 export class Workspace extends DurableObject {
   constructor(ctx, env) {
@@ -158,7 +158,7 @@ export class Workspace extends DurableObject {
       let input;
       if (!['GET', 'HEAD'].includes(request.method)) {
         checkOrigin(request, origin?.origin);
-        input = await readBody(request);
+        input = await readBody(request, requestBodyLimit(url, request.method));
       }
       // Session keys use Web Crypto, so lookup is asynchronous here.
       const user = await this.auth.lookup(request);
