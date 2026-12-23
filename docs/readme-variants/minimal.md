@@ -40,7 +40,7 @@ npm start      # blank workspace at http://127.0.0.1:3000
 | `npm run demo` | Start the synthetic demo on loopback with a temporary SQLite database. |
 | `npm start` | Start a blank local workspace at `http://127.0.0.1:3000`. |
 | `npm run check` | Syntax-check JavaScript and confirm local HTML assets exist. |
-| `node --test --test-concurrency=1 test/integration.test.mjs test/email.test.mjs` | Run 23 server integration tests and 3 email tests. No install needed. |
+| `node --test --test-concurrency=1 test/integration.test.mjs test/email.test.mjs` | Run 24 server integration tests and 3 email tests. No install needed. |
 | `npm install && npm test` | Install Wrangler, then run all tests including Cloudflare Worker runtime tests. |
 | `node scripts/preflight.mjs` | Check local production HTTPS, secure cookies, restart persistence, and backup/restore. Needs OpenSSL. |
 

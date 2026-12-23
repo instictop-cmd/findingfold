@@ -1,51 +1,43 @@
 # Findingfold
 
-**A GitHub-style home for research questions: work privately, publish something others can check, and let the next person pick it up.**
+**Findingfold** is a shared research workspace for SRM AP students and faculty researchers (teachers and lab mentors). Teams collect evidence, write notes together, and publish fixed, citable releases that others can check and build on.
 
-Findingfold is a shared research workspace for **SRM AP students and faculty researchers** (teachers and lab mentors). Teams collect evidence, write notes together, and publish fixed, citable releases.
-
-Think of it as **GitHub for researchers**: a project starts with a question, stays private until the team publishes, and can end with one clear “What to check next” prompt. On Cloudflare, college Google sign-in is limited to invited accounts in the allowed domain (`srmap.edu.in` by default); the local demo uses fictional accounts.
+Think of it as GitHub for researchers. A project starts with a question, stays private until the team chooses to publish, and can end with one clear “What to check next” prompt for a reader to pick up. On Cloudflare, college Google sign-in is limited to invited accounts in the allowed domain (`srmap.edu.in` by default); the local demo uses fictional accounts.
 
 ![Findingfold private research room and public library, shown with fictional demo data](docs/preview.png)
 
+---
+
 ## Features
 
-- **Question-first projects:** start a private room with a title, a research question, and an optional description.
-- **Private teamwork:** invite editors and viewers. Owners can archive, reopen, or hand off ownership with the recipient’s consent.
-- **Evidence-linked notebook:** write pages, save numbered revisions, and attach source links to exact revisions.
-- **Safe editing:** a stale save is rejected instead of silently overwriting a collaborator’s work.
-- **Citable releases:** publish only selected revisions and evidence. Earlier editions stay citable.
-- **Reader follow-ups:** readers can respond to a “What to check next” prompt with a private observation or proposed check. The owner accepts or declines with a written reason.
-- **Clear privacy line:** publishing never opens the rest of the working room.
-- **Local and Cloudflare modes:** run on Node.js + SQLite, or on Cloudflare Workers + Durable Objects.
-- **No frontend build step:** plain HTML, CSS, and JavaScript.
+- **Question-first projects:** start a private room with a title, a research question, and an optional description. Move it through stages such as Question, Researching, Writing, Review, and Published without publishing anything.
+- **Private teamwork:** invite editors and viewers, write notebook pages, collect evidence as links with notes, attach evidence to specific revisions, and use discussion threads and tasks for open decisions.
+- **Reliable revision history:** every notebook save creates a numbered revision. A stale save is rejected instead of overwriting a teammate’s work, and restoring an old draft adds a new revision.
+- **Citable releases:** publish only selected revisions and evidence. Releases are immutable, can be cited in text or downloaded as CSL JSON, and earlier editions stay citable.
+- **Reader follow-ups:** a signed-in reader can respond to a release’s next-check prompt with a private observation or proposed check. The owner accepts or declines with a written reason, and the reader keeps a receipt.
+- **Ownership and access controls:** owners can archive, reopen, or hand ownership to another member with their consent. Withdrawal closes a public link, including emergency withdrawal by an installation admin.
+- **Local and Cloudflare modes:** run on Node.js + SQLite, or on Cloudflare Workers + Durable Objects with invited Google sign-in and queued Resend email.
+- **No frontend build step:** the UI is plain HTML, CSS, and JavaScript.
 
-## One concrete workflow
+---
 
-1. **Start with a question.**
-   - Create a private project with a title, a research question, and an optional description.
-   - Use stages such as Question, Researching, Writing, Review, and Published. Changing a stage never publishes anything.
+## How it works
 
-2. **Work in a private room.**
-   - Invite collaborators as editors or viewers.
-   - Write notebook pages, collect evidence as links with notes, link evidence to specific notebook revisions, and use threads and tasks for open decisions and next steps.
-   - Owners can archive a project, reopen it, or hand ownership to someone else with their consent.
+Findingfold is built around a simple loop: ask a question, work on it privately, publish a fixed release, and leave a clear next step for someone else.
 
-3. **Review evidence and revisions.**
-   - Every notebook save creates a numbered revision. A stale save is rejected instead of overwriting a teammate’s work; restoring an old draft adds a new revision.
-   - Compare history, follow sources attached to a revision, review private contributions in the project inbox, and record a decision with a reason.
+**Start with a question.** Create a private project with a title, a research question, and an optional description. Use stages such as Question, Researching, Writing, Review, and Published to track progress; changing a stage never publishes anything.
 
-4. **Publish a citable release.**
-   - The owner selects exact document revisions and evidence, adds a summary, and publishes an immutable snapshot. Add a “What to check next” prompt if readers should be able to respond.
-   - Each release can be cited in text or downloaded as CSL JSON. Earlier editions stay citable after newer edits or editions.
-   - Withdrawal closes the public link. An installation admin can also do an emergency withdrawal without access to the private room.
+**Work in a private room.** Invite collaborators as editors or viewers. Write notebook pages, collect evidence as links with notes, attach evidence to specific notebook revisions, and use discussion threads and tasks for open decisions and next steps. Owners can archive a finished project, reopen it, or hand off ownership with the recipient’s consent.
 
-5. **Give the next researcher a clear follow-up.**
-   - A signed-in reader can respond to the next check with a private observation or proposed check.
-   - The owner accepts or declines with a written reason. The reader keeps a receipt and the decision even if the release is later withdrawn.
-   - New editions can link to earlier ones without exposing withdrawn editions.
+**Review evidence and revisions.** Every notebook save creates a numbered revision. A stale save is rejected instead of silently overwriting a collaborator’s work, and restoring an older draft appends a new revision. Compare history, follow sources attached to a revision, review private contributions in the project inbox, and record a decision with a reason.
 
-> Findingfold is **not** a public Q&A forum, issue tracker, or topic marketplace. Public topic requests and student-to-topic matching are not built yet.
+**Publish a citable release.** The owner selects exact document revisions and evidence, adds a summary, and publishes an immutable snapshot. Add a concrete “What to check next” prompt if readers should be able to respond. Each release can be cited in text or downloaded as CSL JSON, and earlier editions stay citable after newer edits. Withdrawal closes the public link, including when an installation administrator performs an emergency withdrawal without access to the private room.
+
+**Give the next researcher a clear follow-up.** A signed-in reader can respond to a release’s next check with a private observation or proposed check. The owner accepts or declines with a written reason, and the reader keeps a receipt and the decision even if the release is later withdrawn. New editions can link to earlier ones without exposing withdrawn editions.
+
+Findingfold is not a public Q&A board, issue tracker, or topic marketplace. Public topic requests and student-to-topic matching are not built yet.
+
+---
 
 ## Tech stack
 
@@ -60,13 +52,15 @@ Think of it as **GitHub for researchers**: a project starts with a question, sta
 | Deployment | Docker Compose + Caddy, or Wrangler |
 | Testing | Node.js test runner, local preflight, and an optional Python Playwright smoke test |
 
+---
+
 ## Getting started
 
 ### Prerequisites
 
 - **Node.js 24** (`>=24.0.0 <26`).
 - No `npm install` is needed for the local demo or local Node server.
-- For Cloudflare development, run `npm install` once to get Wrangler.
+- For Cloudflare development, install Wrangler with `npm install`.
 
 ### 1. Clone the repository
 
@@ -75,13 +69,13 @@ git clone https://github.com/instictop-cmd/findingfold.git
 cd findingfold
 ```
 
-### 2. Try the synthetic demo (fastest)
+### 2. Try the synthetic demo
 
 ```sh
 npm run demo
 ```
 
-Open the printed `http://127.0.0.1:<port>` URL and sign in with one of the fictional accounts shown in the terminal. The demo uses a temporary SQLite database, is synthetic, and is deleted when you stop — do not use it for real research.
+Open the printed `http://127.0.0.1:<port>` URL and sign in with one of the fictional accounts shown in the terminal. The demo uses a temporary SQLite database, prints the local URL and accounts, and deletes the database when you stop. It is synthetic, so do not use it for real research.
 
 ### 3. Or start a blank local workspace
 
@@ -89,31 +83,65 @@ Open the printed `http://127.0.0.1:<port>` URL and sign in with one of the ficti
 npm start
 ```
 
-Open <http://127.0.0.1:3000> and complete the first-user setup to create the administrator account.
+Open <http://127.0.0.1:3000> and complete the first-user setup to create the administrator account. The database is saved at `data/open-margin.sqlite` (the old filename is kept for compatibility). Later accounts join through single-use invitations from an administrator.
 
-The database is saved at `data/open-margin.sqlite` (the old filename is kept for compatibility). Later accounts join through single-use invitations from an administrator.
+---
 
 ## Checks and tests
 
-| Command | What it does |
-| --- | --- |
-| `npm run check` | Syntax-checks JavaScript and confirms local HTML assets exist. |
-| `node --test --test-concurrency=1 test/integration.test.mjs test/email.test.mjs` | Runs 23 server integration tests and 3 email tests. No install needed. |
-| `npm install` | Installs Wrangler for Cloudflare development and Worker tests. |
-| `npm test` | Runs the full test suite, including Worker runtime tests. |
-| `npm run worker:test` | Runs only the Cloudflare Worker tests. |
-| `node scripts/preflight.mjs` | Checks production-mode HTTPS, secure cookies, restart persistence, and backup/restore on loopback. Needs OpenSSL. |
+Run the local checks from the project root with Node.js 24:
+
+```sh
+npm run check
+node --test --test-concurrency=1 test/integration.test.mjs test/email.test.mjs
+```
+
+`npm run check` syntax-checks JavaScript and confirms local HTML assets exist. The test command runs 24 server integration tests and 3 email tests without any install.
+
+For Cloudflare Worker tests, install dependencies once and run the full suite:
+
+```sh
+npm install
+npm test                # all tests, including Worker runtime tests
+npm run worker:test     # Worker tests only
+```
+
+To check production-mode HTTPS, secure cookies, restart persistence, and backup/restore on loopback (needs OpenSSL), run:
+
+```sh
+node scripts/preflight.mjs
+```
 
 The optional browser smoke test needs Python Playwright and Chromium. See [verification notes](docs/verification.md#repeat-the-optional-browser-smoke).
 
+---
+
+## Project structure
+
+```text
+.
+├── public/                  # Browser UI: index.html, app.js, styles.css
+├── auth.mjs                 # Accounts, sessions, invitations, access
+├── research.mjs             # Projects, revisions, releases, contributions
+├── server.mjs               # Local Node.js + SQLite server
+├── worker/                  # Cloudflare Workers + Durable Object runtime
+├── scripts/                 # Demo, checks, preflight, backup, password reset
+├── test/                    # Integration, email, and Worker tests
+├── docs/                    # Deployment, pilot, verification, README variants
+├── compose.yaml             # Docker Compose app + Caddy
+├── Dockerfile               # Production app image
+└── wrangler.toml            # Cloudflare Worker configuration
+```
+
+---
+
 ## Deployment
 
-Findingfold is a **self-hostable pilot**. This repository does not host an instance for you.
+Findingfold is a self-hostable pilot; this repository does not host an instance for you. For a first single-host pilot, use [Docker Compose and Caddy](docs/deploy.md) with one app process, a persistent disk, and SQLite. That guide also covers backups, restore, offboarding, and the staging checklist.
 
-- **Single host:** Docker Compose + Caddy with one app process, a persistent disk, and SQLite. Good for a first pilot. See [deployment and operations](docs/deploy.md).
-- **Cloudflare Workers:** Durable Object SQLite, invited Google Workspace sign-in, and queued Resend email. See [deploying on Cloudflare](docs/cloudflare.md).
-- **Before real users:** follow the [pilot playbook](docs/pilot-playbook.md), read the [verification notes](docs/verification.md), and complete the staging worksheet in the deployment guide.
-- **Backups:** [back up without stopping the app](docs/deploy.md#back-up-without-stopping-the-app) and [restore and reconcile](docs/deploy.md#restore-and-reconcile).
+To run on Cloudflare Workers with Durable Object SQLite, invited Google Workspace sign-in, and queued Resend email, follow [deploying on Cloudflare](docs/cloudflare.md). Before inviting real users, read the [friends pilot playbook](docs/pilot-playbook.md) and the [verification notes](docs/verification.md).
+
+---
 
 ## Documentation
 
@@ -123,6 +151,14 @@ Findingfold is a **self-hostable pilot**. This repository does not host an insta
 - [Cloudflare deployment](docs/cloudflare.md) — Workers, Durable Objects, Google sign-in, and email.
 - [Friends pilot playbook](docs/pilot-playbook.md) — a one-to-two week test with 5–10 people.
 - [Verification notes](docs/verification.md) and [review log](docs/review-log.md) — what was tested and what remains unverified.
+
+---
+
+## Contributing
+
+Contributions are welcome. Open an issue or pull request on GitHub; for larger changes, describe the problem and your proposed approach first so the scope is clear before code is written.
+
+---
 
 ## Upgrading from Open Margin
 
