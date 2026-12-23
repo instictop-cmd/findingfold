@@ -94,8 +94,8 @@ try {
     method: 'POST', headers: { origin: appOrigin, 'content-type': 'application/json' }, body: '{}',
     redirect: 'manual',
   });
-  assert.equal(start.status, 302);
-  const location = new URL(start.headers.get('location'));
+  assert.equal(start.status, 200);
+  const location = new URL((await start.json()).redirect);
   assert.equal(location.origin + location.pathname, googleOrigin + '/auth');
   const state = location.searchParams.get('state');
   const oauthCookie = start.headers.get('set-cookie').split(';')[0];
@@ -118,7 +118,7 @@ try {
     method: 'POST', headers: { origin: appOrigin, 'content-type': 'application/json' }, body: '{}',
     redirect: 'manual',
   });
-  const state2 = new URL(start2.headers.get('location')).searchParams.get('state');
+  const state2 = new URL((await start2.json()).redirect).searchParams.get('state');
   const cookie2 = start2.headers.get('set-cookie').split(';')[0];
   const denied = await fetch(appOrigin + '/api/auth/google/callback?code=fake-code&state=' + state2,
     { headers: { cookie: cookie2 }, redirect: 'manual' });
@@ -132,7 +132,7 @@ try {
     method: 'POST', headers: { origin: appOrigin, 'content-type': 'application/json' }, body: '{}',
     redirect: 'manual',
   });
-  const state3 = new URL(start3.headers.get('location')).searchParams.get('state');
+  const state3 = new URL((await start3.json()).redirect).searchParams.get('state');
   const cookie3 = start3.headers.get('set-cookie').split(';')[0];
   const stranger = await fetch(appOrigin + '/api/auth/google/callback?code=fake-code&state=' + state3,
     { headers: { cookie: cookie3 }, redirect: 'manual' });

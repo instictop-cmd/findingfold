@@ -67,8 +67,9 @@ export function createGoogleAuth({ db, clientId, clientSecret, allowedDomains, c
       });
       res.headers.append('Set-Cookie',
         `${stateCookie}=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secure ? '; Secure' : ''}`);
-      res.headers.set('Location', target.toString());
-      return json(null, 302);
+      // The browser client reads JSON and navigates itself; a 302 here would
+      // be followed cross-origin by fetch and fail the CORS check.
+      return json({ redirect: target.toString() });
     }
     if (url.pathname !== '/api/auth/google/callback') fail(404, 'Not found.', 'not_found');
     if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');

@@ -10,10 +10,11 @@ import test from 'node:test';
 const root = new URL('../', import.meta.url).pathname;
 const wrangler = join(root, 'node_modules/wrangler/bin/wrangler.js');
 
-async function worker(t) {
+async function worker(t, extra = {}) {
   const persist = await mkdtemp(join(tmpdir(), 'findingfold-worker-'));
+  const vars = Object.entries(extra).flatMap(([key, value]) => ['--var', key + ':' + value]);
   const child = spawn(process.execPath, [wrangler, 'dev', '--local', '--ip', '127.0.0.1', '--port', '0',
-    '--persist-to', persist], { cwd: root, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+    '--persist-to', persist, ...vars], { cwd: root, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   let output = '';
   t.after(async () => {
     child.kill('SIGTERM');
@@ -68,4 +69,22 @@ test('Mutations require the workspace origin and a JSON body', async t => {
   });
   assert.equal(wrongType.status, 415);
   assert.equal((await wrongType.json()).code, 'json_required');
+});
+
+test('The Google start endpoint answers the browser client with JSON, not a redirect', async t => {
+  const { fetch } = await worker(t, {
+    GOOGLE_CLIENT_ID: 'local-test-client', GOOGLE_CLIENT_SECRET: 'local-test-secret',
+    ALLOWED_EMAIL_DOMAINS: 'srmap.edu.in',
+  });
+  const appOrigin = 'https://findingfold.instictop.workers.dev';
+  // The browser client calls this with fetch and then navigates itself. A 3xx
+  // would be followed cross-origin to Google and fail the CORS check.
+  const response = await fetch('/api/auth/google/start', {
+    method: 'POST', headers: { origin: appOrigin, 'content-type': 'application/json' }, body: '{}',
+    redirect: 'manual',
+  });
+  assert.equal(response.status, 200, 'expected JSON rather than a redirect');
+  const data = await response.json();
+  assert.match(data.redirect, /^https:\/\/accounts\.google\.com\//);
+  assert.match(response.headers.get('set-cookie') ?? '', /oauth_state/);
 });
