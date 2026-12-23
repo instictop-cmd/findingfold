@@ -173,6 +173,13 @@ test('The app shell serves the local JS and CSS with appropriate content types',
   }
 });
 
+test('The local browser client can read auth config with GET', async t => {
+  const { url } = await fixture(t);
+  const response = await fetch(url('/api/auth/config'));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { google: false, setupRequired: true });
+});
+
 test('Mutations require both the workspace origin and a JSON request', async t => {
   const { url, client } = await fixture(t);
   const target = url('/api/auth/logout');

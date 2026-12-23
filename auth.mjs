@@ -188,6 +188,10 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
       if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
       return answer({ user, setupRequired: needsSetup() });
     }
+    if (path === '/api/auth/config') {
+      if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
+      return answer({ google: Boolean(google), setupRequired: needsSetup() });
+    }
     if (path.startsWith('/api/auth/google')) {
       if (!google) fail(404, 'College sign-in is not configured.', 'oauth_unavailable');
       // OAuth routes may answer with a redirect header and no JSON body.
