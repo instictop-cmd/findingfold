@@ -9,7 +9,7 @@ const tabs = {
   overview:['Overview','grid'], notebook:['Notebook','book'], evidence:['Evidence','link'],
   discussion:['Discussion','chat'], tasks:['Tasks','check'], people:['People','people'], releases:['Releases','globe']
 }
-const state = {user:null, setupRequired:false, google:false, serial:0, next:null}
+const state = {user:null, setupRequired:false, google:false, openSignup:false, signupDomains:[], serial:0, next:null}
 const enc = encodeURIComponent
 const dateFormat = new Intl.DateTimeFormat('en', {day:'numeric', month:'short', year:'numeric'})
 const timestamp = new Intl.DateTimeFormat('en', {day:'numeric', month:'short', year:'numeric', hour:'numeric', minute:'2-digit'})
@@ -159,6 +159,7 @@ function nav(current) {
     div('account-menu',h('strong',{},user.name),p('muted',user.email),pill(user.role),
       btn('Change password',()=>{ account.open=false; changePassword() },'menu-action','lock'),
       user.role==='admin' && btn('Invite researcher',()=>{ account.open=false; invite() },'menu-action','people'),
+      user.role==='admin' && btn('Signup settings',()=>{ account.open=false; signupSettings() },'menu-action','people'),
       user.role==='admin' && btn('Manage accounts',()=>{ account.open=false; manageAccounts() },'menu-action','lock'),
       btn('Sign out',async()=>{
         account.open=false
@@ -340,6 +341,22 @@ function invite() {
         btn('Done',closePopup,'btn primary small-btn'))))
   },{cancel:true}))
 }
+async function signupSettings() {
+  try {
+    const config=await request('/api/auth/config')
+    const openChoice=checkbox('openSignup','yes','Allow people to create their own account without an invitation.')
+    if (config.openSignup===true) openChoice.querySelector('input').checked=true
+    popup('Signup settings',form([
+      p('muted','Open signup lets people create an account from the Join workspace page. You can limit it to college email domains.'),
+      openChoice,
+      field('signupDomains','Allowed email domains (optional)',{required:false,value:(config.signupDomains||[]).join(', '),maxlength:500,
+        placeholder:'srmap.edu.in, students.srmap.edu.in',help:'Comma-separated domains. Leave blank to allow any email while open signup is on.'})
+    ],'Save signup settings',async data=>{
+      await post('/api/auth/signup-settings',{openSignup:data.openSignup==='yes',signupDomains:data.signupDomains})
+      done('Signup settings saved.')
+    },{cancel:true}))
+  } catch(err) { tell(err.message) }
+}
 function manageAccounts() {
   const email=field('email','Account email',{type:'email',maxlength:254,autocomplete:'off'})
   const action=field('action','Change access',{choices:{suspend:'Suspend access',reactivate:'Restore access'},value:'suspend'})
@@ -387,17 +404,20 @@ function resetPassword(token) {
       link('#/signin','text-link',icon('left'),'Back to sign in'))))
 }
 function auth(mode, next) {
-  const setup=mode==='setup',login=mode==='signin'
+  const setup=mode==='setup',login=mode==='signin',open=state.openSignup&&mode==='register'
   const returnQuery=next?'?next='+enc(next):''
   const name=setup?'Set up workspace':login?'Sign in':'Join workspace'
-  const text=setup?'Create the first administrator account for this installation.':login?'Use your workspace account to access private projects.':'Use the email address and invitation code your workspace admin gave you.'
+  const domainNote=state.signupDomains.length?' Allowed emails: '+state.signupDomains.map(domain=>'@'+domain).join(', ')+'.':''
+  const text=setup?'Create the first administrator account for this installation.':login?'Use your workspace account to access private projects.':
+    open?'Create an account with your email address.'+domainNote:'Use the email address and invitation code your workspace admin gave you.'
   const authForm=form([
     !login && field('name','Display name',{autocomplete:'name',maxlength:80,help:'Your name appears on releases you publish.'}),
     field('email','Email',{type:'email',autocomplete:'email',maxlength:254}),
     field('password','Password',{type:'password',autocomplete:login?'current-password':'new-password',minlength:login?1:12,maxlength:128,
       help:!login && 'Use 12–128 characters.'}),
     setup && field('setupKey','Setup key',{type:'password',autocomplete:'off',required:false,help:'Use your installation’s setup key. Leave blank only for local setup without a key.'}),
-    mode==='register' && field('token','Invite code',{autocomplete:'off',spellcheck:'false'})
+    mode==='register' && field('token',state.openSignup?'Invite code (optional)':'Invite code',{required:!state.openSignup,autocomplete:'off',spellcheck:'false',
+      help:state.openSignup?(state.signupDomains.length?'Open signup is on for the allowed domains. Leave blank to join with an allowed email.':'Open signup is on. Leave blank to create an account, or enter an invite code.'):undefined})
   ],setup?'Create admin account':login?'Sign in':'Create account',async data=>{
     const {user}=await post('/api/auth/'+(login?'login':mode),data)
     state.user=user
@@ -408,7 +428,8 @@ function auth(mode, next) {
   setPage(name,div('auth-grid',
     div('auth-art',kicker('Findingfold  /  Research workspace'),heading(2,'One question,',h('br'),h('em',{},'many hands.')),plate()),
     div('auth-panel',heading(1,name),p('muted',text),login&&state.google&&collegeSignIn(next),!login&&authForm,
-      !setup && p('footnote',login?'Have an invitation? ':'Already a member? ',link((login?'#/register':'#/signin')+returnQuery,'underline',login?'Join workspace':'Sign in')),
+      !setup && p('footnote',login?(state.openSignup?'New here? ':'Have an invitation? '):'Already a member? ',
+        link((login?'#/register':'#/signin')+returnQuery,'underline',login?(state.openSignup?'Create an account':'Join workspace'):'Sign in')),
       next && link(next,'text-link',icon('left'),'Back to release'),
       link('#/library','text-link',icon('left'),'Public library'))))
 }
@@ -515,7 +536,7 @@ function library(data,q) {
     div('hero',div('hero-copy',kicker(span('dot'),'Research workspace'),heading(1,'Ask a question.',h('br'),h('em',{},'Build an answer.')),
       p('lead','Collect sources, write together and publish the evidence behind your findings.'),
       div('actions',link(cta,'btn primary',state.user?'Go to my desk':authText(),icon('right')),
-        !state.user&&!state.setupRequired&&link('#/register','text-link','Join with a code',icon('upRight')))),
+        !state.user&&!state.setupRequired&&link('#/register','text-link',state.openSignup?'Create an account':'Join with a code',icon('upRight')))),
       div('hero-plate',plate())),
     catalog({type:'library',endpoint:'/api/snapshots',initial:data.snapshots,nextOffset:data.nextOffset,q}))
 }
@@ -1215,6 +1236,8 @@ async function route() {
     state.user=session.user
     state.setupRequired=session.setupRequired
     state.google=config.google===true
+    state.openSignup=config.openSignup===true
+    state.signupDomains=Array.isArray(config.signupDomains)?config.signupDomains:[]
     const [path,query]=location.hash.slice(1).split('?')
     const params=new URLSearchParams(query)
     const q=(params.get('q')||'').slice(0,180)

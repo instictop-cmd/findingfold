@@ -177,7 +177,30 @@ test('The local browser client can read auth config with GET', async t => {
   const { url } = await fixture(t);
   const response = await fetch(url('/api/auth/config'));
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { google: false, setupRequired: true });
+  assert.deepEqual(await response.json(), { google: false, setupRequired: true, openSignup: false, signupDomains: [] });
+});
+
+test('Open self-signup works with allowed email domains and stays invite-only by default', async t => {
+  const { owner, client, invite } = await workspace(t);
+  const guest = client();
+  const member = (await invite('editor')).collaborator;
+  assert.equal((await guest.get('/auth/config')).openSignup, false);
+  await guest.post('/auth/register', { name: 'First Student', email: 'student@srmap.edu.in', password: randomUUID() }, 403);
+  await guest.post('/auth/signup-settings', { openSignup: true, signupDomains: 'srmap.edu.in' }, 401);
+  await member.post('/auth/signup-settings', { openSignup: true, signupDomains: 'srmap.edu.in' }, 403);
+  await owner.post('/auth/signup-settings', { openSignup: 'yes', signupDomains: '' }, 400);
+  await owner.post('/auth/signup-settings', { openSignup: true, signupDomains: 'not a domain!' }, 400);
+  await owner.post('/auth/signup-settings', { openSignup: true, signupDomains: '@srmap.edu.in, students.srmap.edu.in' });
+  const config = await guest.get('/auth/config');
+  assert.equal(config.openSignup, true);
+  assert.deepEqual(config.signupDomains, ['srmap.edu.in', 'students.srmap.edu.in']);
+  await client().post('/auth/register', { name: 'Outside', email: 'person@example.test', password: randomUUID() }, 403);
+  const student = { name: 'Open Student', email: 'student@students.srmap.edu.in', password: randomUUID() };
+  const { user } = await guest.post('/auth/register', student);
+  assert.equal(user.role, 'member');
+  await client().post('/auth/register', { ...student, name: 'Duplicate' }, 409);
+  await owner.post('/auth/signup-settings', { openSignup: false, signupDomains: '' });
+  await client().post('/auth/register', { name: 'Late', email: 'late@srmap.edu.in', password: randomUUID() }, 403);
 });
 
 test('Mutations require both the workspace origin and a JSON request', async t => {
