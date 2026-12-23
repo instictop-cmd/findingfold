@@ -403,15 +403,17 @@ function adminCard(title,symbol,status,copy,actionLabel,onAction) {
 async function adminPage() {
   const {users,invitations,settings}=await request('/api/admin/dashboard')
   const signupEditor=()=>{
-    const openChoice=checkbox('openSignup','yes','Allow people to create their own account without an invitation.')
+    const openChoice=checkbox('openSignup','yes','Allow people to create a password account from the Join workspace page without an invitation.')
     if (settings.openSignup) openChoice.querySelector('input').checked=true
+    const googleChoice=checkbox('googleSignup','yes','Let college accounts sign in with Google and create their account automatically, with no invitation.')
+    if (settings.googleSignup) googleChoice.querySelector('input').checked=true
     popup('Signup settings',form([
-      p('muted','Open signup lets people create an account from the Join workspace page. You can limit it to college email domains.'),
-      openChoice,
+      p('muted','These are separate paths. The Google option applies to verified college Google accounts. The password option applies to the Join workspace form. Both can be limited to college email domains, and you can turn both off to stay invitation-only.'),
+      googleChoice,openChoice,
       field('signupDomains','Allowed email domains (optional)',{required:false,value:settings.signupDomains,maxlength:500,
-        placeholder:'srmap.edu.in, students.srmap.edu.in',help:'Comma-separated domains. Leave blank to allow any email while open signup is on.'})
+        placeholder:'srmap.edu.in, students.srmap.edu.in',help:'Comma-separated domains. For Google sign-in, leaving this blank uses the deployment’s allowed college domains. For password signup, blank allows any email.'})
     ],'Save signup settings',async data=>{
-      await post('/api/auth/signup-settings',{openSignup:data.openSignup==='yes',signupDomains:data.signupDomains})
+      await post('/api/auth/signup-settings',{openSignup:data.openSignup==='yes',googleSignup:data.googleSignup==='yes',signupDomains:data.signupDomains})
       done('Signup settings saved.')
     },{cancel:true}))
   }
@@ -433,14 +435,17 @@ async function adminPage() {
       await post('/api/auth/'+(user.suspended?'reactivate':'suspend'),{email:user.email})
       done(user.suspended?'Researcher access restored.':'Researcher access suspended.')
     },!user.suspended)
-  const domainCopy=settings.signupDomains?' Allowed domains: '+settings.signupDomains+'.':' Any email address can join while it is open.'
+  const domainCopy=settings.signupDomains?' Allowed domains: '+settings.signupDomains+'.':' No domain limit set.'
+  const signupStatus=[settings.googleSignup&&'Google open',settings.openSignup&&'Password open'].filter(Boolean).join(', ')||'Invite only'
+  const signupCopy=[
+    settings.googleSignup?'College accounts can join automatically with Google sign-in.':'Google sign-in needs an invitation.',
+    settings.openSignup?'Password signup is open from the Join page.':'Password signup needs an invitation.',
+  ].join(' ')+domainCopy
   setPage('Admin dashboard',
     sectionTitle('Admin dashboard','Manage workspace accounts, invitations, signup rules, and public policies.',
       btn('Invite researcher',invite,'btn primary','people')),
     div('modules',
-      adminCard('Self-signup','people',settings.openSignup?'Open':'Invite only',
-        (settings.openSignup?'People can create their own account without an invitation.':'New accounts need an invitation from an admin.')+domainCopy,
-        'Signup settings',signupEditor),
+      adminCard('Self-signup','people',signupStatus,signupCopy,'Signup settings',signupEditor),
       adminCard('Policy and retention','lock','Every '+settings.retentionDays+' days',
         'Set the operator name, privacy contact, and retention review period shown on the public policy pages.',
         'Edit policies',policyEditor)),
@@ -598,7 +603,7 @@ function auth(mode, next) {
   })
   setPage(name,div('auth-grid',
     div('auth-art',kicker('Findingfold  /  Research workspace'),heading(2,'One question,',h('br'),h('em',{},'many hands.')),plate()),
-    div('auth-panel',heading(1,name),p('muted',text),login&&state.google&&collegeSignIn(next),!login&&authForm,
+    div('auth-panel',heading(1,name),p('muted',text),login&&state.google&&collegeSignIn(next),authForm,
       !setup && p('footnote',login?(state.openSignup?'New here? ':'Have an invitation? '):'Already a member? ',
         link((login?'#/register':'#/signin')+returnQuery,'underline',login?(state.openSignup?'Create an account':'Join workspace'):'Sign in')),
       next && link(next,'text-link',icon('left'),'Back to release'),

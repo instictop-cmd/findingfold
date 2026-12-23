@@ -6,6 +6,10 @@ This is for you, the person running it, not for the researchers using it. It exp
 
 The app is deployed at **https://findingfold.instictop.workers.dev** on Cloudflare (account instictop@gmail.com). The first administrator account is `instictop@gmail.com`. College Google sign-in is not active yet because it needs OAuth credentials from Google Cloud Console.
 
+## Letting students and faculty join
+
+Sign in as an admin, open **Admin → Signup settings**, and enable **Google auto-signup**. With `srmap.edu.in` allowed, any college Google account can enter without an invitation. You can turn it off at any time; existing accounts keep working. Password signup is a separate switch and can stay off.
+
 ## What is built
 
 **The app itself (Node + SQLite, the original):**

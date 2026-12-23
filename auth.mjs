@@ -80,7 +80,11 @@ function putSetting(db, key, value) {
 }
 function signupSettings(db) {
   const signupDomains = (setting(db, 'signup_domains') || '').split(',').map(value => value.trim()).filter(Boolean);
-  return { openSignup: setting(db, 'open_signup') === '1', signupDomains };
+  return {
+    openSignup: setting(db, 'open_signup') === '1',
+    googleSignup: setting(db, 'google_signup') === '1',
+    signupDomains,
+  };
 }
 function policySettings(db) {
   const days = Number(setting(db, 'retention_days'));
@@ -229,7 +233,8 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
       if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
       const signup = signupSettings(db);
       return answer({ google: Boolean(google), setupRequired: needsSetup(),
-        openSignup: signup.openSignup, signupDomains: signup.signupDomains });
+        openSignup: signup.openSignup, googleSignup: signup.googleSignup,
+        signupDomains: signup.signupDomains });
     }
     if (path === '/api/workspace-policy') {
       if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
@@ -250,7 +255,8 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
       const signup = signupSettings(db);
       const policy = policySettings(db);
       return answer({ users, invitations, settings: {
-        openSignup: signup.openSignup, signupDomains: signup.signupDomains.join(', '),
+        openSignup: signup.openSignup, googleSignup: signup.googleSignup,
+        signupDomains: signup.signupDomains.join(', '),
         policyOperator: policy.operator, policyContactEmail: policy.contactEmail,
         retentionDays: policy.retentionDays, policyUpdatedAt: policy.updatedAt,
       } });
@@ -289,12 +295,16 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
       if (!user) fail(401, 'Sign in to change signup settings.', 'unauthorized');
       if (user.role !== 'admin') fail(403, 'Only workspace admins can change signup settings.', 'forbidden');
       if (typeof input.openSignup !== 'boolean') fail(400, 'Choose whether self-signup is open.');
+      const current = signupSettings(db);
+      const googleSignup = input.googleSignup === undefined ? current.googleSignup : input.googleSignup;
+      if (typeof googleSignup !== 'boolean') fail(400, 'Choose whether Google self-signup is open.');
       const signupDomains = cleanDomains(input.signupDomains, fail);
       await atomic(db, () => {
         putSetting(db, 'open_signup', input.openSignup ? '1' : '0');
+        putSetting(db, 'google_signup', googleSignup ? '1' : '0');
         putSetting(db, 'signup_domains', signupDomains.join(','));
       });
-      return answer({ openSignup: input.openSignup, signupDomains: signupDomains.join(', ') });
+      return answer({ openSignup: input.openSignup, googleSignup, signupDomains: signupDomains.join(', ') });
     }
     if (path === '/api/auth/policy-settings') {
       if (!user) fail(401, 'Sign in to change workspace policies.', 'unauthorized');

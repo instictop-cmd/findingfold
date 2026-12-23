@@ -177,7 +177,7 @@ test('The local browser client can read auth config with GET', async t => {
   const { url } = await fixture(t);
   const response = await fetch(url('/api/auth/config'));
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { google: false, setupRequired: true, openSignup: false, signupDomains: [] });
+  assert.deepEqual(await response.json(), { google: false, setupRequired: true, openSignup: false, googleSignup: false, signupDomains: [] });
 });
 
 test('Admins can manage open signup, the full user list, and public policies', async t => {
@@ -193,11 +193,17 @@ test('Admins can manage open signup, the full user list, and public policies', a
   assert.equal(initial.users.filter(user => user.role === 'admin').length, 1);
   assert.ok(initial.users.every(user => typeof user.suspended === 'boolean' && typeof user.projectCount === 'number'));
   assert.equal(initial.settings.openSignup, false);
+  assert.equal(initial.settings.googleSignup, false);
 
   await member.post('/auth/signup-settings', { openSignup: true, signupDomains: 'srmap.edu.in' }, 403);
-  await owner.post('/auth/signup-settings', { openSignup: true, signupDomains: '@srmap.edu.in, students.srmap.edu.in' });
+  await owner.post('/auth/signup-settings', { openSignup: true, googleSignup: true, signupDomains: '@srmap.edu.in, students.srmap.edu.in' });
   const config = await guest.get('/auth/config');
   assert.equal(config.openSignup, true);
+  assert.equal(config.googleSignup, true);
+  assert.equal((await owner.get('/admin/dashboard')).settings.googleSignup, true);
+  await owner.post('/auth/signup-settings', { openSignup: true, googleSignup: false, signupDomains: '@srmap.edu.in, students.srmap.edu.in' });
+  assert.equal((await guest.get('/auth/config')).googleSignup, false);
+  await owner.post('/auth/signup-settings', { openSignup: true, signupDomains: '@srmap.edu.in, students.srmap.edu.in' });
   assert.deepEqual(config.signupDomains, ['srmap.edu.in', 'students.srmap.edu.in']);
   await guest.post('/auth/register', { name: 'Outside', email: 'person@example.test', password: randomUUID() }, 403);
   const openStudent = { name: 'Open Student', email: 'student@srmap.edu.in', password: randomUUID() };
@@ -212,7 +218,7 @@ test('Admins can manage open signup, the full user list, and public policies', a
   await owner.post('/auth/suspend', { email: openStudent.email });
   assert.equal((await owner.get('/admin/dashboard')).users.find(user => user.email === openStudent.email).suspended, true);
   await owner.post('/auth/reactivate', { email: openStudent.email });
-  await owner.post('/auth/signup-settings', { openSignup: false, signupDomains: '' });
+  await owner.post('/auth/signup-settings', { openSignup: false, googleSignup: false, signupDomains: '' });
   await client().post('/auth/register', { name: 'Late', email: 'late@srmap.edu.in', password: randomUUID() }, 403);
 
   const defaults = await guest.get('/workspace-policy');

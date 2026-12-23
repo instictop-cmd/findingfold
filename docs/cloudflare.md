@@ -39,7 +39,10 @@ Open the HTTPS origin and complete first-admin setup with the setup key. The Wor
 2. Authorized redirect URI: `https://<your-origin>/api/auth/google/callback`.
 3. Scopes: `openid`, `email`, `profile`. If the consent screen is **Internal** to the Workspace, only college accounts can consent; Findingfold additionally checks the allowed domains server-side.
 4. Put the client ID and secret into Worker secrets as above.
-5. An administrator invites a college email with **Invite researcher** (or the API). The first Google sign-in with that exact address creates the linked account. Other college addresses are refused until invited.
+5. People join in one of two ways:
+   - **Invitation:** an administrator invites a college email with **Invite researcher** (or the API). The first Google sign-in with that exact address creates the linked account.
+   - **Google self-signup:** in **Admin → Signup settings**, enable "Let college accounts sign in with Google and create their account automatically". Then any verified Google account in the allowed domains (`srmap.edu.in`) can join without an invitation. Allowed domains come from the signup domain list, or from `ALLOWED_EMAIL_DOMAINS` when that list is blank. Turn it off to return to invitation-only access.
+   Other domains are always refused, with or without self-signup.
 
 The sign-in page shows **Continue with college email**. The password form stays available as a break-glass path for the administrator.
 

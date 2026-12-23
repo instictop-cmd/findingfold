@@ -124,22 +124,41 @@ try {
     { headers: { cookie: cookie2 }, redirect: 'manual' });
   assert.equal(denied.status, 403);
   assert.equal((await denied.json()).code, 'domain_not_allowed');
-  // An uninvited college address is refused. Use a distinct Google subject so
-  // it cannot match the identity linked earlier.
+  // An uninvited college address is refused while Google self-signup is off.
+  // Use a distinct Google subject so it cannot match an identity linked earlier.
   claims.email = 'stranger@college.edu';
   claims.sub = 'google-subject-stranger';
-  const start3 = await fetch(appOrigin + '/api/auth/google/start', {
-    method: 'POST', headers: { origin: appOrigin, 'content-type': 'application/json' }, body: '{}',
-    redirect: 'manual',
-  });
-  const state3 = new URL((await start3.json()).redirect).searchParams.get('state');
-  const cookie3 = start3.headers.get('set-cookie').split(';')[0];
-  const stranger = await fetch(appOrigin + '/api/auth/google/callback?code=fake-code&state=' + state3,
-    { headers: { cookie: cookie3 }, redirect: 'manual' });
+  async function googleSignIn() {
+    const start = await fetch(appOrigin + '/api/auth/google/start', {
+      method: 'POST', headers: { origin: appOrigin, 'content-type': 'application/json' }, body: '{}',
+      redirect: 'manual',
+    });
+    const state = new URL((await start.json()).redirect).searchParams.get('state');
+    const cookie = start.headers.get('set-cookie').split(';')[0];
+    return fetch(appOrigin + '/api/auth/google/callback?code=fake-code&state=' + state,
+      { headers: { cookie }, redirect: 'manual' });
+  }
+  const stranger = await googleSignIn();
   assert.equal(stranger.status, 403);
   assert.equal((await stranger.json()).code, 'account_not_invited');
 
-  console.log('OAuth preflight passed: college-domain sign-in, session creation, domain rejection and invitation gating.');
+  // With Google self-signup open, an uninvited college account can join.
+  await admin('POST', '/auth/signup-settings', { openSignup: false, googleSignup: true, signupDomains: 'college.edu' });
+  const auto = await googleSignIn();
+  assert.equal(auto.status, 303);
+  const autoSession = auto.headers.get('set-cookie').split(';')[0];
+  assert.equal((await auto.json()).user.email, 'stranger@college.edu');
+  const autoRead = await fetch(appOrigin + '/api/session', { headers: { cookie: autoSession } });
+  assert.equal((await autoRead.json()).user.email, 'stranger@college.edu');
+
+  // A domain outside the allowed list is still refused with self-signup on.
+  claims.email = 'outsider@other.edu';
+  claims.sub = 'google-subject-outsider';
+  const outside = await googleSignIn();
+  assert.equal(outside.status, 403);
+  assert.equal((await outside.json()).code, 'domain_not_allowed');
+
+  console.log('OAuth preflight passed: college-domain sign-in, session creation, domain rejection, invitation gating and domain-restricted Google self-signup.');
 } finally {
   child.kill('SIGTERM');
   await new Promise(resolve => child.once('exit', resolve));

@@ -11,6 +11,19 @@ const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
 const fromB64url = value => Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
 
+function settingValue(db, key) {
+  return db.prepare('SELECT value FROM workspace_settings WHERE key=?').get(key)?.value;
+}
+// Administrators can allow verified college accounts to join on first Google
+// sign-in. Configured domains win; otherwise the deployment's domains apply.
+function selfSignupAllowed(db, email, deploymentDomains) {
+  if (settingValue(db, 'google_signup') !== '1') return false;
+  const configured = (settingValue(db, 'signup_domains') || '')
+    .split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
+  const allowed = configured.length ? configured : deploymentDomains;
+  return allowed.some(domain => email.endsWith('@' + domain.toLowerCase()));
+}
+
 function cookieValue(req, name) {
   const pair = req.headers.get('cookie')?.split(';').map(c => c.trim()).find(c => c.startsWith(name + '='));
   return pair?.slice(name.length + 1) ?? '';
@@ -102,15 +115,21 @@ export function createGoogleAuth({ db, clientId, clientSecret, allowedDomains, c
       // An invitation for this exact college address admits it on first sign-in.
       const invited = db.prepare('SELECT 1 FROM invitations WHERE email=? AND expires_at>?')
         .get(identity.email, Date.now());
-      if (!invited) {
-        fail(403, 'No workspace account for this email yet. Ask an administrator for an invitation.', 'account_not_invited');
+      const auto = !invited && selfSignupAllowed(db, identity.email, domains);
+      if (!invited && !auto) {
+        fail(403, 'No workspace account for this email yet. Ask an administrator for an invitation or to enable college sign-up.', 'account_not_invited');
       }
       const id = crypto.randomUUID();
       const salt = crypto.getRandomValues(new Uint8Array(16));
       const passwordHash = crypto.getRandomValues(new Uint8Array(32));
-      db.prepare('INSERT INTO users(id,name,email,role,salt,password_hash,created_at) VALUES(?,?,?,?,?,?,?)')
-        .run(id, identity.name, identity.email, 'member', salt, passwordHash, Date.now());
-      db.prepare('DELETE FROM invitations WHERE email=?').run(identity.email);
+      db.transactionSync(() => {
+        db.prepare('INSERT INTO users(id,name,email,role,salt,password_hash,created_at) VALUES(?,?,?,?,?,?,?)')
+          .run(id, identity.name, identity.email, 'member', salt, passwordHash, Date.now());
+        if (invited) db.prepare('DELETE FROM invitations WHERE email=?').run(identity.email);
+        db.prepare(`INSERT INTO oauth_identities(user_id,provider,subject,email,created_at) VALUES(?,?,?,?,?)
+          ON CONFLICT(provider,subject) DO UPDATE SET email=excluded.email`)
+          .run(id, 'google', identity.subject, identity.email, Date.now());
+      });
       account = { id, name: identity.name, email: identity.email, role: 'member' };
     }
     if (db.prepare('SELECT 1 FROM account_suspensions WHERE user_id=?').get(account.id)) {
