@@ -247,6 +247,7 @@ dialog .form-actions { border-top:1px solid var(--line); padding-top:17px }
 .source-card { padding:21px; border:1px solid var(--line); border-radius:10px; background:var(--white); min-width:0; align-self:start }
 .source-card h3 { margin:18px 0 3px; font:500 1.52rem/1.25 var(--serif); letter-spacing:-.027em }
 .source-card .icon { vertical-align:baseline }
+.source-file { margin-top:10px }
 .source-top { flex-wrap:wrap; gap:10px }
 .stance.supports { background:var(--mint); color:#1b4932 }
 .stance.challenges { background:var(--peach); color:#853909 }

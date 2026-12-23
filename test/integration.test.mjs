@@ -1,7 +1,7 @@
 // Exercise the shipped HTTP entry point, never a developer's running app or database.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -178,6 +178,64 @@ test('The local browser client can read auth config with GET', async t => {
   const response = await fetch(url('/api/auth/config'));
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { google: false, setupRequired: true });
+});
+
+test('Uploaded evidence files stay private and follow releases', async t => {
+  const { owner, path, invite, client } = await workspace(t);
+  const { collaborator: editor } = await invite('editor');
+  const { collaborator: outsider } = await invite(undefined, { name: 'Out Sider', email: 'outsider@example.test', password: randomUUID() });
+  const api = url => url.replace(/^\/api/u, '');
+  const bytes = Buffer.from('route,shade,temperature\neast,shaded,27\nwest,open,30\n');
+  const upload = {
+    title: 'Field readings CSV', url: '', stance: 'supports', note: 'Synthetic readings from both routes.',
+    file: { name: 'readings.csv', type: 'text/csv', data: bytes.toString('base64') },
+  };
+  await owner.post(path + '/evidence', { title: 'Empty', url: '' }, 400);
+  await owner.post(path + '/evidence', { ...upload, file: { name: 'notes.exe', data: bytes.toString('base64') } }, 400);
+  await owner.post(path + '/evidence', { ...upload, file: { name: 'data.csv', data: 'not base64!' } }, 400);
+  const oversized = await owner.post(path + '/evidence', { ...upload,
+    file: { name: 'large.csv', data: Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64') } }, 413);
+  assert.equal(oversized.code, 'file_too_large');
+  const { evidence } = await owner.post(path + '/evidence', upload, 201);
+  assert.equal(evidence.fileName, 'readings.csv');
+  assert.equal(evidence.fileType, 'text/csv');
+  assert.equal(evidence.fileSize, bytes.length);
+  assert.equal(evidence.fileSha256, createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(evidence.fileUrl, '/api' + path + '/evidence/' + evidence.id + '/file');
+
+  const detail = await editor.get(path);
+  assert.equal(detail.evidence[0].fileName, 'readings.csv');
+  assert.equal(detail.evidence[0].fileSize, bytes.length);
+  assert.ok(!JSON.stringify(detail).includes(bytes.toString('base64').slice(0, 24)));
+  const downloaded = await editor.get(api(evidence.fileUrl));
+  assert.equal(downloaded.file.name, 'readings.csv');
+  assert.equal(downloaded.file.type, 'text/csv');
+  assert.deepEqual(Buffer.from(downloaded.file.data, 'base64'), bytes);
+  await outsider.get(api(evidence.fileUrl), 404);
+  await client().get(api(evidence.fileUrl), 401);
+
+  const exported = await owner.get(path + '/export');
+  assert.equal(exported.evidence[0].fileName, 'readings.csv');
+  assert.ok(!JSON.stringify(exported).includes(bytes.toString('base64')));
+  const { snapshot } = await owner.post(path + '/snapshots', {
+    title: 'Open readings', summary: 'Synthetic file evidence.', evidenceIds: [evidence.id],
+    nextCheck: 'Check the noon rows.', confirmPublic: true,
+  }, 201);
+  assert.equal(snapshot.evidence[0].fileName, 'readings.csv');
+  assert.equal(snapshot.evidence[0].fileUrl, '/api/snapshots/' + snapshot.id + '/evidence/' + snapshot.evidence[0].id + '/file');
+  assert.ok(!JSON.stringify(snapshot).includes(bytes.toString('base64')));
+
+  const publicPath = '/snapshots/' + snapshot.id;
+  const publicRead = await outsider.get(publicPath);
+  assert.equal(publicRead.snapshot.evidence[0].fileName, 'readings.csv');
+  const publicFile = await outsider.get(api(publicRead.snapshot.evidence[0].fileUrl));
+  assert.deepEqual(Buffer.from(publicFile.file.data, 'base64'), bytes);
+  await outsider.get(api(evidence.fileUrl), 404);
+
+  await owner.del(path + publicPath);
+  await outsider.get(api(publicRead.snapshot.evidence[0].fileUrl), 404);
+  const stillPrivate = await owner.get(api(evidence.fileUrl));
+  assert.deepEqual(Buffer.from(stillPrivate.file.data, 'base64'), bytes);
 });
 
 test('Mutations require both the workspace origin and a JSON request', async t => {

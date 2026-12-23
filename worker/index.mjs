@@ -1,7 +1,7 @@
 // Cloudflare Workers entry point. Static files come from the ASSETS binding;
 // every API request is forwarded to the single Workspace Durable Object so the
 // per-request security checks stay in one place.
-import { checkOrigin, errorResponse, fail, jsonResponse, readBody, securityHeaders } from './http.mjs';
+import { checkOrigin, errorResponse, fail, jsonResponse, readBody, requestBodyLimit, securityHeaders } from './http.mjs';
 
 const files = new Map([
   ['/', ['index.html', 'text/html']],
@@ -37,7 +37,7 @@ export default {
       }
       if (!['GET', 'HEAD'].includes(request.method)) {
         checkOrigin(request, origin?.origin);
-        await readBody(request.clone());
+        await readBody(request.clone(), requestBodyLimit(url, request.method));
       }
       const response = await env.WORKSPACE.get(env.WORKSPACE.idFromName('workspace')).fetch(request);
       response.headers.forEach((value, key) => {

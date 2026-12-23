@@ -1,13 +1,21 @@
 // Project membership, not the installation-level account role, controls access.
 // Every mutation checks membership inside a transaction after reading the body.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const stages = ['question', 'researching', 'writing', 'review', 'published'];
 const KiB = 1024;
 const MiB = 1024 * KiB;
+const maxFileBytes = 5 * MiB;
+const fileTypes = {
+  pdf: 'application/pdf',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
+  csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain', json: 'application/json',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls: 'application/vnd.ms-excel', zip: 'application/zip',
+};
 const roomCaps = {
   members: 100, documents: 64, activeNotebook: MiB, revisions: 2048, notebookHistory: 8 * MiB,
-  sources: 160, evidenceText: 768 * KiB, threads: 96, comments: 384, discussionText: 2 * MiB,
+  sources: 160, evidenceText: 768 * KiB, fileBytes: 25 * MiB, threads: 96, comments: 384, discussionText: 2 * MiB,
   tasks: 250, releases: 40, releaseArchive: 8 * MiB,
 };
 const now = () => new Date().toISOString();
@@ -68,7 +76,12 @@ export function initResearch(db) {
       note TEXT NOT NULL,
       stance TEXT NOT NULL DEFAULT 'context' CHECK (stance IN ('supports','challenges','context')),
       author_id TEXT NOT NULL REFERENCES users(id),
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      file_name TEXT NOT NULL DEFAULT '',
+      file_type TEXT NOT NULL DEFAULT '',
+      file_size INTEGER NOT NULL DEFAULT 0,
+      file_sha256 TEXT NOT NULL DEFAULT '',
+      file_data BLOB
     ) STRICT;
     CREATE INDEX IF NOT EXISTS project_evidence ON evidence(project_id, created_at);
     CREATE TABLE IF NOT EXISTS revision_evidence (
@@ -137,6 +150,12 @@ export function initResearch(db) {
       CHECK (edition_id != prior_id)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS snapshot_lineage_prior ON snapshot_lineage(prior_id);
+    CREATE TABLE IF NOT EXISTS snapshot_files (
+      snapshot_id TEXT NOT NULL REFERENCES snapshots(id),
+      evidence_id TEXT NOT NULL,
+      source_evidence_id TEXT NOT NULL REFERENCES evidence(id),
+      PRIMARY KEY (snapshot_id, evidence_id)
+    ) STRICT;
     CREATE INDEX IF NOT EXISTS project_snapshots ON snapshots(project_id, published_at);
     CREATE INDEX IF NOT EXISTS public_snapshots ON snapshots(published_at DESC, id)
       WHERE withdrawn_at IS NULL;
@@ -216,6 +235,15 @@ export function initResearch(db) {
       BEFORE UPDATE ON proposals WHEN OLD.status!='pending'
       BEGIN SELECT RAISE(ABORT, 'The decision is final'); END;
   `);
+  // Additive migration for workspaces created before uploaded evidence existed.
+  const evidenceColumns = new Set(db.prepare('PRAGMA table_info(evidence)').all().map(column => column.name));
+  for (const [name, definition] of [
+    ['file_name', "TEXT NOT NULL DEFAULT ''"],
+    ['file_type', "TEXT NOT NULL DEFAULT ''"],
+    ['file_size', 'INTEGER NOT NULL DEFAULT 0'],
+    ['file_sha256', "TEXT NOT NULL DEFAULT ''"],
+    ['file_data', 'BLOB'],
+  ]) if (!evidenceColumns.has(name)) db.exec(`ALTER TABLE evidence ADD COLUMN ${name} ${definition}`);
 }
 
 function transaction(db, writing, action) {
@@ -363,7 +391,10 @@ const snapshotFields = `id, title, summary, author, published_at AS publishedAt,
 
 function unpack({ content, ...metadata }) {
   const { documents, evidence, nextCheck = '' } = JSON.parse(content);
-  return { ...metadata, documents: documents.map(doc => ({ ...doc, sourceIds: doc.sourceIds ?? [] })), evidence, nextCheck };
+  const publicEvidence = evidence.map(item => item.fileName
+    ? { ...item, fileUrl: '/api/snapshots/' + metadata.id + '/evidence/' + item.id + '/file' }
+    : item);
+  return { ...metadata, documents: documents.map(doc => ({ ...doc, sourceIds: doc.sourceIds ?? [] })), evidence: publicEvidence, nextCheck };
 }
 
 function memberList(ctx) {
@@ -382,9 +413,16 @@ function dossier(ctx, exporting) {
   const members = memberList(ctx);
   const documents = db.prepare(docSelect + ' ORDER BY r.created_at DESC, d.id').all(projectId).map(withSources);
   const evidence = db.prepare(`
-    SELECT e.id, e.title, e.url, e.note, e.stance, u.name AS author, e.created_at AS createdAt
+    SELECT e.id, e.title, e.url, e.note, e.stance, u.name AS author, e.created_at AS createdAt,
+           e.file_name AS fileName, e.file_type AS fileType, e.file_size AS fileSize, e.file_sha256 AS fileSha256
       FROM evidence e JOIN users u ON u.id=e.author_id
-      WHERE e.project_id=? ORDER BY e.created_at DESC, e.id`).all(projectId);
+      WHERE e.project_id=? ORDER BY e.created_at DESC, e.id`).all(projectId).map(item => {
+        if (!item.fileSize) {
+          const { fileName, fileType, fileSize, fileSha256, ...link } = item;
+          return link;
+        }
+        return { ...item, fileUrl: '/api/projects/' + projectId + '/evidence/' + item.id + '/file' };
+      });
   const tasks = db.prepare(`
     SELECT t.id, t.title, t.status, u.name AS author, t.created_at AS createdAt, t.updated_at AS updatedAt
       FROM tasks t JOIN users u ON u.id=t.author_id
@@ -644,21 +682,79 @@ function documents(ctx) {
   return (adding ? created : ok)({ document });
 }
 
+function uploadedFile(ctx) {
+  const file = ctx.input.file;
+  if (file === undefined || file === null) return null;
+  if (typeof file !== 'object' || Array.isArray(file)) ctx.fail(400, 'Upload a valid file.');
+  const name = typeof file.name === 'string' ? file.name.trim() : '';
+  if (!name || name.length > 180 || !name.isWellFormed() || /[\u0000-\u001f\u007f/\\]/u.test(name))
+    ctx.fail(400, 'Choose a file with a valid name up to 180 characters.');
+  const dot = name.lastIndexOf('.');
+  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+  const type = Object.hasOwn(fileTypes, extension) ? fileTypes[extension] : '';
+  if (!type) ctx.fail(400, 'Upload a PDF, image, CSV/TSV/TXT/JSON, Excel, or ZIP file.');
+  const data = typeof file.data === 'string' ? file.data : '';
+  if (!data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(data))
+    ctx.fail(400, 'The uploaded file data is invalid.');
+  const bytes = Buffer.from(data, 'base64');
+  if (!bytes.length || bytes.length > maxFileBytes) ctx.fail(413, 'Files can be up to 5 MB.', 'file_too_large');
+  return {
+    name, type, size: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'), bytes,
+  };
+}
+
 function addEvidence(ctx) {
   const { db, user, projectId, input } = ctx;
   const id = randomUUID(), createdAt = now();
   const title = field(ctx, 'title', 180);
-  const url = link(ctx);
+  const url = link(ctx, true);
+  const file = uploadedFile(ctx);
+  if (!url && !file) ctx.fail(400, 'Add a source URL or upload a file.');
   const note = field(ctx, 'note', 5000, { optional: true });
   const stance = input.stance === undefined ? 'context' : choice(ctx, 'stance', ['supports', 'challenges', 'context']);
   const count = db.prepare(`SELECT count(*) AS count,
-    COALESCE(sum(octet_length(title)+octet_length(url)+octet_length(note)),0) AS bytes
+    COALESCE(sum(octet_length(title)+octet_length(url)+octet_length(note)),0) AS bytes,
+    COALESCE(sum(file_size),0) AS fileBytes
     FROM evidence WHERE project_id=?`).get(projectId);
-  withinRoomLimit(ctx, count.count + 1, roomCaps.sources, `${roomCaps.sources} linked sources`);
+  withinRoomLimit(ctx, count.count + 1, roomCaps.sources, `${roomCaps.sources} sources`);
   withinRoomLimit(ctx, count.bytes + textBytes(title, url, note), roomCaps.evidenceText, '768 KiB of source links and notes');
-  db.prepare(`INSERT INTO evidence (id,project_id,title,url,note,stance,author_id,created_at)
-              VALUES (?,?,?,?,?,?,?,?)`).run(id, projectId, title, url, note, stance, user.id, createdAt);
-  return created({ evidence: { id, title, url, note, stance, author: user.name, createdAt } });
+  if (file) withinRoomLimit(ctx, count.fileBytes + file.size, roomCaps.fileBytes, '25 MiB of uploaded files');
+  db.prepare(`INSERT INTO evidence
+              (id,project_id,title,url,note,stance,author_id,created_at,file_name,file_type,file_size,file_sha256,file_data)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, projectId, title, url, note, stance, user.id, createdAt,
+      file?.name ?? '', file?.type ?? '', file?.size ?? 0, file?.sha256 ?? '', file?.bytes ?? null);
+  const evidence = { id, title, url, note, stance, author: user.name, createdAt };
+  if (file) Object.assign(evidence, {
+    fileName: file.name, fileType: file.type, fileSize: file.size, fileSha256: file.sha256,
+    fileUrl: '/api/projects/' + projectId + '/evidence/' + id + '/file',
+  });
+  return created({ evidence });
+}
+
+function filePayload(row, fail) {
+  if (!row || !row.data) fail(404, 'File not found.');
+  return ok({ file: {
+    name: row.name, type: row.type, size: row.size, sha256: row.sha256,
+    data: Buffer.from(row.data).toString('base64'),
+  } });
+}
+
+function evidenceFile(ctx) {
+  const row = ctx.db.prepare(`SELECT file_name AS name, file_type AS type, file_size AS size,
+      file_sha256 AS sha256, file_data AS data FROM evidence WHERE project_id=? AND id=?`)
+    .get(ctx.projectId, ctx.key);
+  return filePayload(row, ctx.fail);
+}
+
+function snapshotFile(ctx) {
+  const row = ctx.db.prepare(`SELECT e.file_name AS name, e.file_type AS type, e.file_size AS size,
+      e.file_sha256 AS sha256, e.file_data AS data
+    FROM snapshots s JOIN snapshot_files sf ON sf.snapshot_id=s.id
+    JOIN evidence e ON e.id=sf.source_evidence_id
+    WHERE s.id=? AND s.withdrawn_at IS NULL AND sf.evidence_id=?`).get(ctx.projectId, ctx.key);
+  return filePayload(row, ctx.fail);
 }
 
 function checkDiscussionCapacity(ctx, newThread, ...text) {
@@ -756,14 +852,22 @@ function release(ctx) {
   const doc = db.prepare(`SELECT r.title, r.body, r.revision, ${sourceIdsSelect} FROM documents d
     JOIN document_revisions r ON r.document_id=d.id AND r.revision=d.revision
     WHERE d.project_id=? AND d.id=?`);
-  const source = db.prepare('SELECT title, url, note, stance FROM evidence WHERE project_id=? AND id=?');
+  const source = db.prepare(`SELECT title, url, note, stance,
+      file_name AS fileName, file_type AS fileType, file_size AS fileSize, file_sha256 AS fileSha256
+    FROM evidence WHERE project_id=? AND id=?`);
   const publicSourceIds = new Map();
+  const fileLinks = [];
   const evidence = evidenceIds.map(id => {
     const row = source.get(projectId, id);
     if (!row) ctx.fail(400, 'A selected source is not in this project.');
     const publicId = randomUUID();
     publicSourceIds.set(id, publicId);
-    return { id: publicId, ...row };
+    const item = { id: publicId, title: row.title, url: row.url, note: row.note, stance: row.stance };
+    if (row.fileSize) {
+      Object.assign(item, { fileName: row.fileName, fileType: row.fileType, fileSize: row.fileSize, fileSha256: row.fileSha256 });
+      fileLinks.push({ publicId, sourceId: id });
+    }
+    return item;
   });
   const documents = documentIds.map(id => {
     const row = doc.get(projectId, id);
@@ -778,7 +882,7 @@ function release(ctx) {
     });
     return { id: randomUUID(), ...row, sourceIds: publishedRefs };
   });
-  if (evidence.some(item => { const url = new URL(item.url); return url.search || url.hash; }) && input.confirmSourceParams !== true)
+  if (evidence.some(item => { if (!item.url) return false; const url = new URL(item.url); return url.search || url.hash; }) && input.confirmSourceParams !== true)
     ctx.fail(400, 'Review and confirm complete source URLs that include parameters or fragments.');
   const content = JSON.stringify({ documents, evidence, nextCheck });
   const size = textBytes(content);
@@ -791,8 +895,13 @@ function release(ctx) {
               VALUES (?,?,?,?,?,?,?,?,?)`)
     .run(id, projectId, title, summary, user.name, publishedAt, documents.length, evidence.length, content);
   if (priorEditionId) db.prepare('INSERT INTO snapshot_lineage(edition_id,prior_id,change_note) VALUES (?,?,?)').run(id, priorEditionId, changeNote);
+  const addFile = db.prepare('INSERT INTO snapshot_files(snapshot_id,evidence_id,source_evidence_id) VALUES (?,?,?)');
+  for (const link of fileLinks) addFile.run(id, link.publicId, link.sourceId);
+  const publicEvidence = evidence.map(item => item.fileName
+    ? { ...item, fileUrl: '/api/snapshots/' + id + '/evidence/' + item.id + '/file' }
+    : item);
   return created({ snapshot: { id, title, summary, author: user.name, publishedAt,
-    documentCount: documents.length, evidenceCount: evidence.length, documents, evidence, nextCheck,
+    documentCount: documents.length, evidenceCount: evidence.length, documents, evidence: publicEvidence, nextCheck,
     acceptingContributions: Boolean(nextCheck), ...editionLinks(db,id) } });
 }
 
@@ -954,6 +1063,7 @@ function workspace(ctx) {
     if (!collection) return dossier(ctx, false);
     if (collection === 'export' && !key) return dossier(ctx, true);
     if (collection === 'documents') return documents(ctx);
+    if (collection === 'evidence' && key && operation === 'file') return evidenceFile(ctx);
     return;
   }
 
@@ -1013,7 +1123,9 @@ export async function handleResearch(context) {
 
   let result;
   if (resource === 'snapshots') {
-    if (collection === 'proposals' && !key && (method === 'GET' || method === 'POST')) {
+    if (collection === 'evidence' && key && operation === 'file' && method === 'GET') {
+      result = snapshotFile(ctx);
+    } else if (collection === 'proposals' && !key && (method === 'GET' || method === 'POST')) {
       if (!user) fail(401, 'Sign in to contribute to a research check.');
       if (method === 'POST') ctx.input = await parseInput();
       result = transaction(db, method === 'POST', () => personalProposals(ctx));
