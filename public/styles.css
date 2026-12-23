@@ -525,3 +525,5 @@ main>.proposal-panel { max-width:815px }
 @media(max-width:760px) {
   .section-head>.actions { flex:0 1 auto }
 }
+
+.admin-block { margin-top:32px }
