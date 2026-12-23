@@ -70,6 +70,24 @@ function newIdentity(input, fail) {
   return { name, email: validEmail(input.email, fail), password: validPassword(input.password, fail) };
 }
 
+const defaultPolicy = { operator: 'SRM AP research workspace', contactEmail: '', retentionDays: 365 };
+function setting(db, key) {
+  return db.prepare('SELECT value FROM workspace_settings WHERE key=?').get(key)?.value;
+}
+function putSetting(db, key, value) {
+  db.prepare(`INSERT INTO workspace_settings(key,value) VALUES(?,?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(key, String(value));
+}
+function policySettings(db) {
+  const days = Number(setting(db, 'retention_days'));
+  return {
+    operator: setting(db, 'policy_operator') || defaultPolicy.operator,
+    contactEmail: setting(db, 'policy_contact') || defaultPolicy.contactEmail,
+    retentionDays: Number.isInteger(days) && days >= 30 && days <= 3650 ? days : defaultPolicy.retentionDays,
+    updatedAt: setting(db, 'policy_updated_at') || null,
+  };
+}
+
 // Hosts with synchronous transaction support (Node SQLite, Durable Object
 // SQLite) provide db.transactionSync; the default keeps the original behavior.
 function atomic(db, work) {
@@ -132,6 +150,10 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
       expires_at INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS invitation_expiry ON invitations(expires_at);
+    CREATE TABLE IF NOT EXISTS workspace_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    ) STRICT;
   `);
   // Legacy cookie names retained so existing sessions survive the Findingfold rename.
   const cookieName = secure ? '__Host-margin' : 'margin_session';
@@ -192,6 +214,10 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
       if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
       return answer({ google: Boolean(google), setupRequired: needsSetup() });
     }
+    if (path === '/api/workspace-policy') {
+      if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
+      return answer({ policy: policySettings(db) });
+    }
     if (path.startsWith('/api/auth/google')) {
       if (!google) fail(404, 'College sign-in is not configured.', 'oauth_unavailable');
       // OAuth routes may answer with a redirect header and no JSON body.
@@ -221,6 +247,25 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
         onInvitation?.(email, secret, user);
       });
       return answer({ token: secret });
+    }
+    if (path === '/api/auth/policy-settings') {
+      if (!user) fail(401, 'Sign in to change workspace policies.', 'unauthorized');
+      if (user.role !== 'admin') fail(403, 'Only workspace admins can change workspace policies.', 'forbidden');
+      const operator = typeof input.operator === 'string' ? input.operator.trim() : '';
+      if (!operator || operator.length > 120 || !operator.isWellFormed() || /\p{Cc}/u.test(operator))
+        fail(400, 'Enter an operator or workspace name up to 120 characters.');
+      const rawContact = typeof input.contactEmail === 'string' ? input.contactEmail.trim() : '';
+      const contactEmail = rawContact ? validEmail(rawContact, fail) : '';
+      if (!Number.isSafeInteger(input.retentionDays) || input.retentionDays < 30 || input.retentionDays > 3650)
+        fail(400, 'Retention review period must be between 30 and 3650 days.');
+      const updatedAt = new Date().toISOString();
+      await atomic(db, () => {
+        putSetting(db, 'policy_operator', operator);
+        putSetting(db, 'policy_contact', contactEmail);
+        putSetting(db, 'retention_days', input.retentionDays);
+        putSetting(db, 'policy_updated_at', updatedAt);
+      });
+      return answer({ policy: policySettings(db) });
     }
     if (path === '/api/auth/suspend' || path === '/api/auth/reactivate') {
       if (!user) fail(401, 'Sign in to manage researcher access.', 'unauthorized');

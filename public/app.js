@@ -159,6 +159,7 @@ function nav(current) {
     div('account-menu',h('strong',{},user.name),p('muted',user.email),pill(user.role),
       btn('Change password',()=>{ account.open=false; changePassword() },'menu-action','lock'),
       user.role==='admin' && btn('Invite researcher',()=>{ account.open=false; invite() },'menu-action','people'),
+      user.role==='admin' && btn('Policy settings',()=>{ account.open=false; policySettings() },'menu-action','lock'),
       user.role==='admin' && btn('Manage accounts',()=>{ account.open=false; manageAccounts() },'menu-action','lock'),
       btn('Sign out',async()=>{
         account.open=false
@@ -339,6 +340,106 @@ function invite() {
       div('actions',copyButton('Join Findingfold at '+href+' using '+data.email+' and this invite code: '+token,'Copy invitation'),
         btn('Done',closePopup,'btn primary small-btn'))))
   },{cancel:true}))
+}
+async function policySettings() {
+  try {
+    const {policy}=await request('/api/workspace-policy')
+    popup('Policy and retention settings',form([
+      p('muted','These details appear on the public Privacy policy, Terms of use, and Data retention pages.'),
+      field('operator','Workspace or operator name',{maxlength:120,value:policy.operator}),
+      field('contactEmail','Privacy contact email (optional)',{required:false,type:'email',maxlength:254,value:policy.contactEmail,
+        help:'Shown to people who need help or want data removed.'}),
+      field('retentionDays','Retention review period (days)',{type:'number',min:30,max:3650,value:String(policy.retentionDays),
+        help:'How often the operator reviews archived or inactive data. Use 30 to 3650 days.'})
+    ],'Save policy settings',async data=>{
+      await post('/api/auth/policy-settings',{operator:data.operator,contactEmail:data.contactEmail,retentionDays:Number(data.retentionDays)})
+      done('Policy settings saved.')
+    },{cancel:true}))
+  } catch(err) { tell(err.message) }
+}
+function policySection(title,...content) {
+  return [heading(3,title),...content]
+}
+function policyList(items) {
+  return h('ul',{},items.map(item=>h('li',{},item)))
+}
+async function policyPage(kind) {
+  const {policy}=await request('/api/workspace-policy')
+  const contact=policy.contactEmail||'your workspace administrator'
+  const days=policy.retentionDays
+  const updated=policy.updatedAt?' · Last updated '+date(policy.updatedAt):''
+  const titles={privacy:'Privacy policy',terms:'Terms of use',retention:'Data retention'}
+  let blocks=[]
+  if (kind==='privacy') {
+    blocks=[
+      policySection('Who runs this workspace',
+        p('','{operator} runs this workspace. For privacy questions or data requests, contact {contact}.'.replace('{operator}',policy.operator).replace('{contact}',contact))),
+      policySection('What we store',policyList([
+        'Account details: name, email, and a password hash for local sign-in. On Cloudflare, Google sign-in stores only the Google account ID and verified email, never Google tokens.',
+        'Research content: project questions, notebook pages and revisions, source links and notes, uploaded files, discussions, tasks, releases, reader contributions, and owner decisions.',
+        'A single sign-in cookie, in-app notices, and optional notification emails.',
+        'No analytics, advertising trackers, or third-party tracking scripts.'
+      ])),
+      policySection('Who can see it',policyList([
+        'Private project content and uploaded files: only members of that project.',
+        'A public release: only the selected documents, sources, files, and summary, readable by anyone.',
+        'Private contributions: the reader who sent the contribution and the project owner.',
+        'Workspace admins: the account list (name, email, role, joined date, status, project count). Admin tools do not open private projects.',
+        'The workspace operator controls the server, database, and backups and can access stored data for operations and support.'
+      ])),
+      policySection('Uploaded files',p('','Files are stored inside the workspace database and follow the same project and release rules. Each file can be up to 5 MB. Upload only files you have permission to store or share.')),
+      policySection('Retention',p('','The operator reviews archived or inactive data after '+days+' days. Data is not deleted automatically. The Data retention page explains what is kept and how to ask for removal.')),
+      policySection('Your choices',policyList([
+        'Ask '+contact+' to correct or remove your account or project data.',
+        'Withdrawing a release stops its public link, but copies others already saved cannot be recalled.',
+        'Suspending an account blocks sign-in and ends active sessions while keeping the person’s work.'
+      ])),
+      policySection('Pilot notice',p('','Findingfold is a research pilot and has not had an independent security audit. Do not store participant records, regulated data, or secrets. Your institution should review this policy before real use.'))
+    ]
+  } else if (kind==='terms') {
+    blocks=[
+      policySection('Using this workspace',p('','By creating an account or using this Findingfold workspace, you agree to these terms. Use it only for lawful research and education, and follow your institution’s rules.')),
+      policySection('Your content',p('','You keep ownership of the work you add. You give the workspace operator permission to store, display, back up, and process that content to run the service. Only upload material you have the right to use.')),
+      policySection('Public releases',p('','Content selected for a public release can be read, cited, and copied by anyone. Withdrawal stops the public link but cannot retrieve copies already saved. Do not publish private personal data or secrets.')),
+      policySection('Acceptable use',policyList([
+        'Do not upload malware, illegal content, or material that violates privacy or research-ethics rules.',
+        'Do not try to access projects, accounts, or files you are not allowed to see.',
+        'Do not abuse, disrupt, or overload the workspace.',
+        'Do not store participant records, regulated data, or secrets without operator and institutional approval.'
+      ])),
+      policySection('Operator actions',p('','The workspace operator may suspend accounts, withdraw releases, remove content, archive a project, or close the workspace to protect users or the service.')),
+      policySection('Pilot and warranty',p('','Findingfold is a pilot provided as-is, without warranties. The operator will take reasonable care with backups, but is not liable for data loss, service interruption, or how others use public content.')),
+      policySection('Changes',p('','The operator may update these terms as the pilot changes. The current version is always shown on this page.'))
+    ]
+  } else {
+    blocks=[
+      policySection('Review period',p('','The workspace operator is '+policy.operator+'. The retention review period is '+days+' days. After this period, the operator may review archived projects, suspended accounts, and inactive data and remove what is no longer needed.')),
+      policySection('What is kept',policyList([
+        'Active projects and their notebook pages, revisions, source links, uploaded files, discussions, tasks, and releases are kept while the workspace is active.',
+        'Archived projects stay stored until the owner or operator removes them. Archiving does not delete anything.',
+        'Withdrawn releases are hidden from the public library but stay in the workspace history for the owner and audit trail.',
+        'Suspended accounts stay stored and can be restored. Suspension does not delete work or memberships.',
+        'Uploaded files stay with their source record until the operator removes the data. There is no automatic file deletion.'
+      ])),
+      policySection('Short-lived records',policyList([
+        'Sign-in sessions expire after 7 days; signing out removes the current session.',
+        'Invitations expire after 48 hours and work once.',
+        'Password-reset links (Cloudflare email mode) expire after 30 minutes and work once.',
+        'Rate-limit counters are kept in memory and reset when the service restarts.'
+      ])),
+      policySection('Backups',p('','The workspace operator controls backups. Copies may be kept on the server or off-site for disaster recovery. Deleted data can remain in backups until the backup rotation period ends. Cloudflare Durable Object storage is not a backup.')),
+      policySection('Deletion requests',p('','Contact '+contact+' to ask for an account, project, file, or workspace to be removed. The operator will verify the request and remove what can be removed. Public copies, audit records, and backup copies may remain as described above.'))
+    ]
+  }
+  const article=h('article',{class:'paper policy'},p('policy-lead',kind==='privacy'?'This page explains what this workspace stores, who can see it, and how to ask for changes.':kind==='terms'?'These terms explain what is expected when you use this workspace.':'These rules explain how long this workspace keeps different kinds of data and how removal works.'),...blocks.flat())
+  setPage(titles[kind],div('reading',
+    div('section-head',div('head-copy',kicker('Workspace policy'),heading(1,titles[kind]),p('muted','Run by '+policy.operator+updated)),
+      link(state.user?'#/desk':'#/library','btn small-btn',icon('left'),state.user?'My desk':'Public library')),
+    article,
+    div('actions policy-links',
+      kind!=='privacy'&&link('#/privacy','text-link','Privacy policy'),
+      kind!=='terms'&&link('#/terms','text-link','Terms of use'),
+      kind!=='retention'&&link('#/retention','text-link','Data retention'))))
 }
 function manageAccounts() {
   const email=field('email','Account email',{type:'email',maxlength:254,autocomplete:'off'})
@@ -1235,6 +1336,7 @@ async function route() {
     }
     nav(view==='projects'?'desk':view==='release'?'library':view)
     if (view==='reset') return resetPassword(params.get('token') || '')
+    if (['privacy','terms','retention'].includes(view)) return policyPage(view)
     if (['signin','register','setup'].includes(view)) return auth(view,returnTo)
     if (view==='contributions') return myContributions()
     if (view==='notifications') return notices()

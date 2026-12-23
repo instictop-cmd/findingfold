@@ -164,6 +164,8 @@ test('The app shell serves the local JS and CSS with appropriate content types',
   const html = await page.text();
   assert.match(html, /<title>Findingfold<\/title>/);
   assert.match(html, /<span>Findingfold<\/span>/);
+  assert.match(html, /href="#\/privacy"/);
+  assert.match(html, /href="#\/retention"/);
   for (const [file, type] of [['/app.js', 'text/javascript'], ['/styles.css', 'text/css']]) {
     assert.ok(html.includes('"' + file + '"'));
     const asset = await fetch(url(file));
@@ -178,6 +180,29 @@ test('The local browser client can read auth config with GET', async t => {
   const response = await fetch(url('/api/auth/config'));
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { google: false, setupRequired: true });
+});
+
+test('Public policy pages use workspace defaults and admins can update them', async t => {
+  const { owner, client, invite } = await workspace(t);
+  const guest = client();
+  const member = (await invite('editor')).collaborator;
+  const defaults = await guest.get('/workspace-policy');
+  assert.equal(defaults.policy.operator, 'SRM AP research workspace');
+  assert.equal(defaults.policy.contactEmail, '');
+  assert.equal(defaults.policy.retentionDays, 365);
+  assert.equal(defaults.policy.updatedAt, null);
+  const update = { operator: 'SRM AP Research Lab', contactEmail: 'research@srmap.edu.in', retentionDays: 180 };
+  await guest.post('/auth/policy-settings', update, 401);
+  await member.post('/auth/policy-settings', update, 403);
+  await owner.post('/auth/policy-settings', { ...update, operator: '' }, 400);
+  await owner.post('/auth/policy-settings', { ...update, contactEmail: 'not-an-email' }, 400);
+  await owner.post('/auth/policy-settings', { ...update, retentionDays: 5 }, 400);
+  await owner.post('/auth/policy-settings', update);
+  const updated = await guest.get('/workspace-policy');
+  assert.equal(updated.policy.operator, update.operator);
+  assert.equal(updated.policy.contactEmail, update.contactEmail);
+  assert.equal(updated.policy.retentionDays, update.retentionDays);
+  assert.ok(updated.policy.updatedAt);
 });
 
 test('Mutations require both the workspace origin and a JSON request', async t => {
