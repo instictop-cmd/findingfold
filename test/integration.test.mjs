@@ -177,7 +177,7 @@ test('The local browser client can read auth config with GET', async t => {
   const { url } = await fixture(t);
   const response = await fetch(url('/api/auth/config'));
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { google: false, setupRequired: true, openSignup: false, googleSignup: false, signupDomains: [] });
+  assert.deepEqual(await response.json(), { google: false, setupRequired: true, openSignup: false, googleSignup: false, libraryPrivate: false, signupDomains: [] });
 });
 
 test('Admins can manage open signup, the full user list, and public policies', async t => {
@@ -237,6 +237,29 @@ test('Admins can manage open signup, the full user list, and public policies', a
   await owner.post('/auth/policy-settings', { operator: 'Lab', contactEmail: '', retentionDays: 5 }, 400);
 });
 
+test('An admin can require sign-in to browse the public library', async t => {
+  const { owner, client, path } = await workspace(t);
+  const { document } = await owner.post(path + '/documents', { title: 'Public note', body: 'Readable.' }, 201);
+  const { snapshot } = await owner.post(path + '/snapshots', {
+    title: 'Open edition', documentIds: [document.id], documentRevisions: { [document.id]: 1 }, confirmPublic: true,
+  }, 201);
+  const visitor = client();
+  assert.equal((await visitor.get('/snapshots')).snapshots[0].id, snapshot.id);
+  assert.equal((await visitor.get('/snapshots/' + snapshot.id)).snapshot.title, 'Open edition');
+
+  await owner.post('/auth/signup-settings', { openSignup: false, libraryPrivate: true, signupDomains: '' });
+  assert.equal((await visitor.get('/auth/config')).libraryPrivate, true);
+  const denied = await visitor.get('/snapshots', 401);
+  assert.equal(denied.code, 'signin_required');
+  await visitor.get('/snapshots/' + snapshot.id, 401);
+  const signedIn = await owner.get('/snapshots/' + snapshot.id);
+  assert.equal(signedIn.snapshot.title, 'Open edition');
+  assert.equal((await owner.get('/snapshots')).snapshots.length, 1);
+
+  await owner.post('/auth/signup-settings', { openSignup: false, libraryPrivate: false, signupDomains: '' });
+  assert.equal((await visitor.get('/snapshots')).snapshots[0].id, snapshot.id);
+});
+
 test('Uploaded evidence files stay private and follow releases', async t => {
   const { owner, path, invite, client } = await workspace(t);
   const { collaborator: editor } = await invite('editor');
@@ -293,6 +316,29 @@ test('Uploaded evidence files stay private and follow releases', async t => {
   await outsider.get(api(publicRead.snapshot.evidence[0].fileUrl), 404);
   const stillPrivate = await owner.get(api(evidence.fileUrl));
   assert.deepEqual(Buffer.from(stillPrivate.file.data, 'base64'), bytes);
+});
+
+test('An admin can require sign-in to browse the public library', async t => {
+  const { owner, client, path } = await workspace(t);
+  const { document } = await owner.post(path + '/documents', { title: 'Public note', body: 'Readable.' }, 201);
+  const { snapshot } = await owner.post(path + '/snapshots', {
+    title: 'Open edition', documentIds: [document.id], documentRevisions: { [document.id]: 1 }, confirmPublic: true,
+  }, 201);
+  const visitor = client();
+  assert.equal((await visitor.get('/snapshots')).snapshots[0].id, snapshot.id);
+  assert.equal((await visitor.get('/snapshots/' + snapshot.id)).snapshot.title, 'Open edition');
+
+  await owner.post('/auth/signup-settings', { openSignup: false, libraryPrivate: true, signupDomains: '' });
+  assert.equal((await visitor.get('/auth/config')).libraryPrivate, true);
+  const denied = await visitor.get('/snapshots', 401);
+  assert.equal(denied.code, 'signin_required');
+  await visitor.get('/snapshots/' + snapshot.id, 401);
+  const signedIn = await owner.get('/snapshots/' + snapshot.id);
+  assert.equal(signedIn.snapshot.title, 'Open edition');
+  assert.equal((await owner.get('/snapshots')).snapshots.length, 1);
+
+  await owner.post('/auth/signup-settings', { openSignup: false, libraryPrivate: false, signupDomains: '' });
+  assert.equal((await visitor.get('/snapshots')).snapshots[0].id, snapshot.id);
 });
 
 test('Uploaded evidence files stay private and follow releases', async t => {

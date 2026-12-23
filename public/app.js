@@ -9,7 +9,7 @@ const tabs = {
   overview:['Overview','grid'], notebook:['Notebook','book'], evidence:['Evidence','link'],
   discussion:['Discussion','chat'], tasks:['Tasks','check'], people:['People','people'], releases:['Releases','globe']
 }
-const state = {user:null, setupRequired:false, google:false, openSignup:false, signupDomains:[], serial:0, next:null}
+const state = {user:null, setupRequired:false, google:false, openSignup:false, googleSignup:false, libraryPrivate:false, signupDomains:[], serial:0, next:null}
 const enc = encodeURIComponent
 const dateFormat = new Intl.DateTimeFormat('en', {day:'numeric', month:'short', year:'numeric'})
 const timestamp = new Intl.DateTimeFormat('en', {day:'numeric', month:'short', year:'numeric', hour:'numeric', minute:'2-digit'})
@@ -407,13 +407,15 @@ async function adminPage() {
     if (settings.openSignup) openChoice.querySelector('input').checked=true
     const googleChoice=checkbox('googleSignup','yes','Let college accounts sign in with Google and create their account automatically, with no invitation.')
     if (settings.googleSignup) googleChoice.querySelector('input').checked=true
+    const privateChoice=checkbox('libraryPrivate','yes','Require sign-in to browse the public library and open releases. Turn this off when the workspace opens to outside readers.')
+    if (settings.libraryPrivate) privateChoice.querySelector('input').checked=true
     popup('Signup settings',form([
       p('muted','These are separate paths. The Google option applies to verified college Google accounts. The password option applies to the Join workspace form. Both can be limited to college email domains, and you can turn both off to stay invitation-only.'),
-      googleChoice,openChoice,
+      googleChoice,openChoice,privateChoice,
       field('signupDomains','Allowed email domains (optional)',{required:false,value:settings.signupDomains,maxlength:500,
         placeholder:'srmap.edu.in, students.srmap.edu.in',help:'Comma-separated domains. For Google sign-in, leaving this blank uses the deployment’s allowed college domains. For password signup, blank allows any email.'})
     ],'Save signup settings',async data=>{
-      await post('/api/auth/signup-settings',{openSignup:data.openSignup==='yes',googleSignup:data.googleSignup==='yes',signupDomains:data.signupDomains})
+      await post('/api/auth/signup-settings',{openSignup:data.openSignup==='yes',googleSignup:data.googleSignup==='yes',libraryPrivate:data.libraryPrivate==='yes',signupDomains:data.signupDomains})
       done('Signup settings saved.')
     },{cancel:true}))
   }
@@ -437,10 +439,11 @@ async function adminPage() {
     },!user.suspended)
   const domainCopy=settings.signupDomains?' Allowed domains: '+settings.signupDomains+'.':' No domain limit set.'
   const signupStatus=[settings.googleSignup&&'Google open',settings.openSignup&&'Password open'].filter(Boolean).join(', ')||'Invite only'
+  const libraryCopy=settings.libraryPrivate?' The public library requires sign-in.':' The public library is readable without an account.'
   const signupCopy=[
     settings.googleSignup?'College accounts can join automatically with Google sign-in.':'Google sign-in needs an invitation.',
     settings.openSignup?'Password signup is open from the Join page.':'Password signup needs an invitation.',
-  ].join(' ')+domainCopy
+  ].join(' ')+domainCopy+libraryCopy
   setPage('Admin dashboard',
     sectionTitle('Admin dashboard','Manage workspace accounts, invitations, signup rules, and public policies.',
       btn('Invite researcher',invite,'btn primary','people')),
@@ -1448,6 +1451,8 @@ async function route() {
     state.setupRequired=session.setupRequired
     state.google=config.google===true
     state.openSignup=config.openSignup===true
+    state.googleSignup=config.googleSignup===true
+    state.libraryPrivate=config.libraryPrivate===true
     state.signupDomains=Array.isArray(config.signupDomains)?config.signupDomains:[]
     const [path,query]=location.hash.slice(1).split('?')
     const params=new URLSearchParams(query)

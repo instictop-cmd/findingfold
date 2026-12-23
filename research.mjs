@@ -1123,6 +1123,9 @@ export async function handleResearch(context) {
 
   let result;
   if (resource === 'snapshots') {
+    // The library can be limited to signed-in members while the college pilot runs.
+    const privateLibrary = db.prepare("SELECT value FROM workspace_settings WHERE key='library_private'").get()?.value === '1';
+    if (privateLibrary && !user) fail(401, 'Sign in to browse this workspace’s library.', 'signin_required');
     if (collection === 'evidence' && key && operation === 'file' && method === 'GET') {
       result = snapshotFile(ctx);
     } else if (collection === 'proposals' && !key && (method === 'GET' || method === 'POST')) {
