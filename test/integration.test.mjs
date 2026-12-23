@@ -164,7 +164,7 @@ test('The app shell serves the local JS and CSS with appropriate content types',
   const html = await page.text();
   assert.match(html, /<title>Findingfold<\/title>/);
   assert.match(html, /<span>Findingfold<\/span>/);
-  for (const [file, type] of [['/app.js', 'text/javascript'], ['/styles.css', 'text/css']]) {
+  for (const [file, type] of [['/theme.js', 'text/javascript'], ['/app.js', 'text/javascript'], ['/styles.css', 'text/css']]) {
     assert.ok(html.includes('"' + file + '"'));
     const asset = await fetch(url(file));
     assert.equal(asset.status, 200, file);
@@ -177,7 +177,116 @@ test('The local browser client can read auth config with GET', async t => {
   const { url } = await fixture(t);
   const response = await fetch(url('/api/auth/config'));
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { google: false, setupRequired: true });
+  assert.deepEqual(await response.json(), { google: false, setupRequired: true, openSignup: false, signupDomains: [] });
+});
+
+test('Admins can manage open signup, the full user list, and public policies', async t => {
+  const { owner, client, invite } = await workspace(t);
+  const guest = client();
+  await guest.post('/auth/register', { name: 'Open Student', email: 'student@srmap.edu.in', password: randomUUID() }, 403);
+  assert.equal((await guest.get('/auth/config')).openSignup, false);
+  const { collaborator: member } = await invite('editor');
+  await member.get('/admin/dashboard', 403);
+  await guest.get('/admin/dashboard', 401);
+  const initial = await owner.get('/admin/dashboard');
+  assert.equal(initial.users.length, 2);
+  assert.equal(initial.users.filter(user => user.role === 'admin').length, 1);
+  assert.ok(initial.users.every(user => typeof user.suspended === 'boolean' && typeof user.projectCount === 'number'));
+  assert.equal(initial.settings.openSignup, false);
+
+  await member.post('/auth/signup-settings', { openSignup: true, signupDomains: 'srmap.edu.in' }, 403);
+  await owner.post('/auth/signup-settings', { openSignup: true, signupDomains: '@srmap.edu.in, students.srmap.edu.in' });
+  const config = await guest.get('/auth/config');
+  assert.equal(config.openSignup, true);
+  assert.deepEqual(config.signupDomains, ['srmap.edu.in', 'students.srmap.edu.in']);
+  await guest.post('/auth/register', { name: 'Outside', email: 'person@example.test', password: randomUUID() }, 403);
+  const openStudent = { name: 'Open Student', email: 'student@srmap.edu.in', password: randomUUID() };
+  const { user: student } = await guest.post('/auth/register', openStudent);
+  assert.equal(student.role, 'member');
+  await client().post('/auth/register', { ...openStudent, name: 'Duplicate' }, 409);
+  const dashboard = await owner.get('/admin/dashboard');
+  assert.equal(dashboard.users.length, 3);
+  const row = dashboard.users.find(user => user.email === 'student@srmap.edu.in');
+  assert.equal(row.suspended, false);
+  assert.equal(row.projectCount, 0);
+  await owner.post('/auth/suspend', { email: openStudent.email });
+  assert.equal((await owner.get('/admin/dashboard')).users.find(user => user.email === openStudent.email).suspended, true);
+  await owner.post('/auth/reactivate', { email: openStudent.email });
+  await owner.post('/auth/signup-settings', { openSignup: false, signupDomains: '' });
+  await client().post('/auth/register', { name: 'Late', email: 'late@srmap.edu.in', password: randomUUID() }, 403);
+
+  const defaults = await guest.get('/workspace-policy');
+  assert.equal(defaults.policy.operator, 'SRM AP research workspace');
+  assert.equal(defaults.policy.contactEmail, '');
+  assert.equal(defaults.policy.retentionDays, 365);
+  await member.post('/auth/policy-settings', { operator: 'X', contactEmail: '', retentionDays: 90 }, 403);
+  await owner.post('/auth/policy-settings', { operator: 'SRM AP Research Lab', contactEmail: 'research@srmap.edu.in', retentionDays: 180 });
+  const updated = await guest.get('/workspace-policy');
+  assert.equal(updated.policy.operator, 'SRM AP Research Lab');
+  assert.equal(updated.policy.contactEmail, 'research@srmap.edu.in');
+  assert.equal(updated.policy.retentionDays, 180);
+  assert.ok(updated.policy.updatedAt);
+  await owner.post('/auth/policy-settings', { operator: '', contactEmail: '', retentionDays: 180 }, 400);
+  await owner.post('/auth/policy-settings', { operator: 'Lab', contactEmail: 'not-an-email', retentionDays: 180 }, 400);
+  await owner.post('/auth/policy-settings', { operator: 'Lab', contactEmail: '', retentionDays: 5 }, 400);
+});
+
+test('Uploaded evidence files stay private and follow releases', async t => {
+  const { owner, path, invite, client } = await workspace(t);
+  const { collaborator: editor } = await invite('editor');
+  const { collaborator: outsider } = await invite(undefined, { name: 'Out Sider', email: 'outsider@example.test', password: randomUUID() });
+  const api = url => url.replace(/^\/api/u, '');
+  const bytes = Buffer.from('route,shade,temperature\neast,shaded,27\nwest,open,30\n');
+  const upload = {
+    title: 'Field readings CSV', url: '', stance: 'supports', note: 'Synthetic readings from both routes.',
+    file: { name: 'readings.csv', type: 'text/csv', data: bytes.toString('base64') },
+  };
+  await owner.post(path + '/evidence', { title: 'Empty', url: '' }, 400);
+  await owner.post(path + '/evidence', { ...upload, file: { name: 'notes.exe', data: bytes.toString('base64') } }, 400);
+  await owner.post(path + '/evidence', { ...upload, file: { name: 'data.csv', data: 'not base64!' } }, 400);
+  const oversized = await owner.post(path + '/evidence', { ...upload,
+    file: { name: 'large.csv', data: Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64') } }, 413);
+  assert.equal(oversized.code, 'file_too_large');
+  const { evidence } = await owner.post(path + '/evidence', upload, 201);
+  assert.equal(evidence.fileName, 'readings.csv');
+  assert.equal(evidence.fileType, 'text/csv');
+  assert.equal(evidence.fileSize, bytes.length);
+  assert.equal(evidence.fileSha256, createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(evidence.fileUrl, '/api' + path + '/evidence/' + evidence.id + '/file');
+
+  const detail = await editor.get(path);
+  assert.equal(detail.evidence[0].fileName, 'readings.csv');
+  assert.equal(detail.evidence[0].fileSize, bytes.length);
+  assert.ok(!JSON.stringify(detail).includes(bytes.toString('base64').slice(0, 24)));
+  const downloaded = await editor.get(api(evidence.fileUrl));
+  assert.equal(downloaded.file.name, 'readings.csv');
+  assert.equal(downloaded.file.type, 'text/csv');
+  assert.deepEqual(Buffer.from(downloaded.file.data, 'base64'), bytes);
+  await outsider.get(api(evidence.fileUrl), 404);
+  await client().get(api(evidence.fileUrl), 401);
+
+  const exported = await owner.get(path + '/export');
+  assert.equal(exported.evidence[0].fileName, 'readings.csv');
+  assert.ok(!JSON.stringify(exported).includes(bytes.toString('base64')));
+  const { snapshot } = await owner.post(path + '/snapshots', {
+    title: 'Open readings', summary: 'Synthetic file evidence.', evidenceIds: [evidence.id],
+    nextCheck: 'Check the noon rows.', confirmPublic: true,
+  }, 201);
+  assert.equal(snapshot.evidence[0].fileName, 'readings.csv');
+  assert.equal(snapshot.evidence[0].fileUrl, '/api/snapshots/' + snapshot.id + '/evidence/' + snapshot.evidence[0].id + '/file');
+  assert.ok(!JSON.stringify(snapshot).includes(bytes.toString('base64')));
+
+  const publicPath = '/snapshots/' + snapshot.id;
+  const publicRead = await outsider.get(publicPath);
+  assert.equal(publicRead.snapshot.evidence[0].fileName, 'readings.csv');
+  const publicFile = await outsider.get(api(publicRead.snapshot.evidence[0].fileUrl));
+  assert.deepEqual(Buffer.from(publicFile.file.data, 'base64'), bytes);
+  await outsider.get(api(evidence.fileUrl), 404);
+
+  await owner.del(path + publicPath);
+  await outsider.get(api(publicRead.snapshot.evidence[0].fileUrl), 404);
+  const stillPrivate = await owner.get(api(evidence.fileUrl));
+  assert.deepEqual(Buffer.from(stillPrivate.file.data, 'base64'), bytes);
 });
 
 test('Uploaded evidence files stay private and follow releases', async t => {

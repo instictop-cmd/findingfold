@@ -6,6 +6,7 @@ import { checkOrigin, errorResponse, fail, jsonResponse, readBody, requestBodyLi
 const files = new Map([
   ['/', ['index.html', 'text/html']],
   ['/index.html', ['index.html', 'text/html']],
+  ['/theme.js', ['theme.js', 'text/javascript']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/styles.css', ['styles.css', 'text/css']],
 ]);

@@ -42,7 +42,7 @@ test('The Worker serves the app shell with security headers and reports health',
   assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
   assert.equal(page.headers.get('x-frame-options'), 'DENY');
   assert.match(await page.text(), /<title>Findingfold<\/title>/);
-  for (const file of ['/app.js', '/styles.css']) {
+  for (const file of ['/theme.js', '/app.js', '/styles.css']) {
     const asset = await fetch(file);
     assert.equal(asset.status, 200, file);
     assert.ok((await asset.text()).trim().length, file);

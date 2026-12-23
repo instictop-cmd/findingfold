@@ -146,7 +146,11 @@ export class Workspace extends DurableObject {
         failWith(405, 'Unsupported method.', 'method_not_allowed');
       }
       if (url.pathname === '/api/auth/config' && request.method === 'GET') {
-        json({ google: Boolean(this.env.GOOGLE_CLIENT_ID), setupRequired: !db.prepare('SELECT 1 FROM users LIMIT 1').get() });
+        const openSignup = db.prepare("SELECT value FROM workspace_settings WHERE key='open_signup'").get()?.value === '1';
+        const signupDomains = (db.prepare("SELECT value FROM workspace_settings WHERE key='signup_domains'").get()?.value || '')
+          .split(',').map(value => value.trim()).filter(Boolean);
+        json({ google: Boolean(this.env.GOOGLE_CLIENT_ID), setupRequired: !db.prepare('SELECT 1 FROM users LIMIT 1').get(),
+          openSignup, signupDomains });
         return response;
       }
       if (url.pathname === '/api/health' && request.method === 'GET') {
