@@ -164,7 +164,7 @@ test('The app shell serves the local JS and CSS with appropriate content types',
   const html = await page.text();
   assert.match(html, /<title>Findingfold<\/title>/);
   assert.match(html, /<span>Findingfold<\/span>/);
-  for (const [file, type] of [['/app.js', 'text/javascript'], ['/styles.css', 'text/css']]) {
+  for (const [file, type] of [['/theme.js', 'text/javascript'], ['/app.js', 'text/javascript'], ['/styles.css', 'text/css']]) {
     assert.ok(html.includes('"' + file + '"'));
     const asset = await fetch(url(file));
     assert.equal(asset.status, 200, file);

@@ -15,5 +15,5 @@ for (const file of files('.')) {
   count++;
 }
 const html=readFileSync('public/index.html','utf8');
-for (const m of html.matchAll(/\b(?:href|src)=["']\/(app\.js|styles\.css)["']/g)) readFileSync('public/'+m[1]);
+for (const m of html.matchAll(/\b(?:href|src)=["']\/(theme\.js|app\.js|styles\.css)["']/g)) readFileSync('public/'+m[1]);
 console.log('Syntax checked '+count+' JavaScript files; referenced local app assets exist.');

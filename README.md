@@ -15,6 +15,7 @@ Think of it as GitHub for researchers. Work stays private until the team publish
 - **Safe editing:** every save creates a new revision. Old saves are rejected instead of overwriting a teammate’s work.
 - **Public releases:** publish only what you choose. Releases can be cited or downloaded, and older versions stay online unless withdrawn.
 - **Reader feedback:** readers can send a private suggestion on a release. The owner accepts or declines with a reason, and the reader keeps a receipt.
+- **Theme switcher:** choose system, light, or dark mode from the header. The choice is saved in the browser.
 
 ---
 

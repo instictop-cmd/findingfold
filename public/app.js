@@ -62,7 +62,10 @@ const paths = {
   edit:'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4',
   clock:'M3 12a9 9 0 1 1 9 9 9 9 0 0 1-7-3M3 6v6h6M12 7v6l3 2',
   copy:'M9 9h12v12H9zM5 15H3V3h12v2', download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
-  down:'m6 9 6 6 6-6', back:'M19 6H9a5 5 0 0 0 0 10h11M15 11l5 5-5 5'
+  down:'m6 9 6 6 6-6', back:'M19 6H9a5 5 0 0 0 0 10h11M15 11l5 5-5 5',
+  monitor:'M3 4h18v12H3zM8 20h8M12 16v4',
+  sun:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41',
+  moon:'M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z'
 }
 function icon(name) {
   return s('svg',{class:'icon',viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':1.75,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'},
@@ -151,6 +154,58 @@ function failure(err) {
 }
 function authHref() { return state.setupRequired?'#/setup':'#/signin' }
 function authText() { return state.setupRequired?'Set up workspace':'Sign in' }
+const themeOptions=[['system','System','monitor'],['light','Light','sun'],['dark','Dark','moon']]
+function syncThemeSwitchers() {
+  const api=window.FindingfoldTheme
+  if (!api) return
+  const index=Math.max(0,themeOptions.findIndex(option=>option[0]===api.preference()))
+  document.querySelectorAll('.theme-switcher').forEach(group=>{
+    group.style.setProperty('--theme-option',String(index))
+    group.querySelectorAll('.theme-option').forEach((button,i)=>{
+      const active=i===index
+      button.setAttribute('aria-checked',active?'true':'false')
+      button.tabIndex=active?0:-1
+    })
+  })
+}
+function themeSwitcher() {
+  const api=window.FindingfoldTheme
+  let active=Math.max(0,themeOptions.findIndex(option=>option[0]===(api?.preference?.()||'system')))
+  const group=div('theme-switcher')
+  group.setAttribute('role','radiogroup')
+  group.setAttribute('aria-label','Color theme')
+  const thumb=span('theme-thumb')
+  thumb.setAttribute('aria-hidden','true')
+  group.style.setProperty('--theme-option',String(active))
+  const buttons=themeOptions.map(([value,label,symbol],i)=>{
+    const button=h('button',{type:'button',class:'theme-option',role:'radio','aria-checked':i===active?'true':'false',
+      'aria-label':'Switch to '+label.toLowerCase()+' theme',title:label+' theme',tabIndex:i===active?0:-1},icon(symbol))
+    button.addEventListener('click',()=>select(value))
+    return button
+  })
+  function select(value) {
+    const index=themeOptions.findIndex(option=>option[0]===value)
+    if (index<0) return
+    active=index
+    api?.set?.(value)
+    group.style.setProperty('--theme-option',String(active))
+    buttons.forEach((button,i)=>{
+      const current=i===active
+      button.setAttribute('aria-checked',current?'true':'false')
+      button.tabIndex=current?0:-1
+    })
+  }
+  group.addEventListener('keydown',event=>{
+    if (!['ArrowLeft','ArrowRight'].includes(event.key)) return
+    event.preventDefault()
+    const next=(active+(event.key==='ArrowRight'?1:-1)+themeOptions.length)%themeOptions.length
+    select(themeOptions[next][0])
+    buttons[next].focus()
+  })
+  group.append(thumb,...buttons)
+  return group
+}
+window.FindingfoldTheme?.onChange?.(()=>syncThemeSwitchers())
 function nav(current) {
   const user=state.user
   const navlink=(key, href, label, symbol)=>h('a',{class:'navlink',href,'aria-current':current===key?'page':null},icon(symbol),label)
@@ -176,7 +231,7 @@ function nav(current) {
     h('nav',{'aria-label':'Main'},user && navlink('desk','#/desk','My desk','grid'),navlink('library','#/library','Public library','globe'),
       user&&navlink('contributions','#/contributions','My contributions','chat'),
       user&&navlink('notifications','#/notifications','Notices','clock')),
-    div('mast-right',account || link(authHref(),'btn primary small-btn',authText(),icon('right')))))
+    div('mast-right',themeSwitcher(),account || link(authHref(),'btn primary small-btn',authText(),icon('right')))))
 }
 document.addEventListener('click',event=>{
   const menu=document.querySelector('details.account[open]')
