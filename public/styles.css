@@ -36,6 +36,8 @@ main[aria-busy="true"] { cursor:progress }
 .skip:focus { transform:none }
 .foot { display:flex; align-items:center; justify-content:space-between; gap:18px; padding-block:24px; border-top:1px solid var(--line); color:var(--muted); font-size:.8rem }
 .foot span:first-child { font:1.23rem var(--serif); letter-spacing:-.035em; color:var(--ink) }
+.foot-links { display:flex; align-items:center; flex-wrap:wrap; gap:14px; font-size:.78rem }
+.foot-links a:hover { color:var(--ink); text-decoration:underline; text-underline-offset:3px }
 .icon { display:inline-block; height:18px; width:18px; flex:none; vertical-align:-.23em }
 .kicker,.list-caption,.tiny,.tab-count,.hint,.muted,.source-url,.byline,.row-date { color:var(--muted) }
 .kicker { display:flex; align-items:center; gap:9px; font:600 .72rem/1.45 var(--mono); text-transform:uppercase; letter-spacing:.106em }
@@ -227,6 +229,12 @@ dialog .form-actions { border-top:1px solid var(--line); padding-top:17px }
 .paper h2 { font-size:clamp(2.1rem,4vw,3.4rem); margin:20px 0 24px }
 .paper .prose,.release-part>.prose { font:1.21rem/1.76 var(--serif); color:#2c2838 }
 .paper.thread h2 { font-size:clamp(1.86rem,3vw,2.5rem); margin:0 0 10px }
+.paper.policy h3 { font:500 1.55rem/1.28 var(--serif); letter-spacing:-.025em; margin:28px 0 10px }
+.paper.policy h3:first-of-type { margin-top:24px }
+.paper.policy p,.paper.policy li { font-size:1rem; line-height:1.68; color:#2c2838 }
+.paper.policy .policy-lead { font-size:1.12rem; color:#433a5a }
+.paper.policy ul { margin:8px 0 0; padding-left:22px; display:grid; gap:8px }
+.policy-links { margin-top:4px; gap:18px }
 .thread .prose { margin-top:19px; font-family:var(--sans); font-size:1rem }
 .comments { margin:15px 0 30px }
 .comment { align-items:flex-start }
