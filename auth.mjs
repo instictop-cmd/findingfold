@@ -70,6 +70,39 @@ function newIdentity(input, fail) {
   return { name, email: validEmail(input.email, fail), password: validPassword(input.password, fail) };
 }
 
+const defaultPolicy = { operator: 'SRM AP research workspace', contactEmail: '', retentionDays: 365 };
+function setting(db, key) {
+  return db.prepare('SELECT value FROM workspace_settings WHERE key=?').get(key)?.value;
+}
+function putSetting(db, key, value) {
+  db.prepare(`INSERT INTO workspace_settings(key,value) VALUES(?,?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(key, String(value));
+}
+function signupSettings(db) {
+  const signupDomains = (setting(db, 'signup_domains') || '').split(',').map(value => value.trim()).filter(Boolean);
+  return { openSignup: setting(db, 'open_signup') === '1', signupDomains };
+}
+function policySettings(db) {
+  const days = Number(setting(db, 'retention_days'));
+  return {
+    operator: setting(db, 'policy_operator') || defaultPolicy.operator,
+    contactEmail: setting(db, 'policy_contact') || defaultPolicy.contactEmail,
+    retentionDays: Number.isInteger(days) && days >= 30 && days <= 3650 ? days : defaultPolicy.retentionDays,
+    updatedAt: setting(db, 'policy_updated_at') || null,
+  };
+}
+function cleanDomains(value, fail) {
+  const raw = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  const domains = (raw ? raw.split(/[\s,]+/u) : []).filter(Boolean).map(domain => domain.replace(/^@/u, ''));
+  if (domains.length > 20 || domains.join(',').length > 500)
+    fail(400, 'Enter up to 20 allowed email domains.');
+  for (const domain of domains) {
+    if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/u.test(domain) || domain.length > 253)
+      fail(400, 'Enter allowed email domains like srmap.edu.in.');
+  }
+  return [...new Set(domains)];
+}
+
 // Hosts with synchronous transaction support (Node SQLite, Durable Object
 // SQLite) provide db.transactionSync; the default keeps the original behavior.
 function atomic(db, work) {
@@ -132,6 +165,10 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
       expires_at INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS invitation_expiry ON invitations(expires_at);
+    CREATE TABLE IF NOT EXISTS workspace_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    ) STRICT;
   `);
   // Legacy cookie names retained so existing sessions survive the Findingfold rename.
   const cookieName = secure ? '__Host-margin' : 'margin_session';
@@ -190,7 +227,33 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
     }
     if (path === '/api/auth/config') {
       if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
-      return answer({ google: Boolean(google), setupRequired: needsSetup() });
+      const signup = signupSettings(db);
+      return answer({ google: Boolean(google), setupRequired: needsSetup(),
+        openSignup: signup.openSignup, signupDomains: signup.signupDomains });
+    }
+    if (path === '/api/workspace-policy') {
+      if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
+      return answer({ policy: policySettings(db) });
+    }
+    if (path === '/api/admin/dashboard') {
+      if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
+      if (!user) fail(401, 'Sign in to open the admin dashboard.', 'unauthorized');
+      if (user.role !== 'admin') fail(403, 'Only workspace admins can open the admin dashboard.', 'forbidden');
+      const users = db.prepare(`SELECT u.id, u.name, u.email, u.role, u.created_at AS createdAt,
+          EXISTS(SELECT 1 FROM account_suspensions a WHERE a.user_id=u.id) AS suspended,
+          (SELECT count(*) FROM project_members m WHERE m.user_id=u.id) AS projectCount
+        FROM users u ORDER BY CASE u.role WHEN 'admin' THEN 0 ELSE 1 END, u.created_at, u.id`).all()
+        .map(row => ({ ...row, suspended: Boolean(row.suspended) }));
+      const invitations = db.prepare(`SELECT i.email, i.expires_at AS expiresAt, u.name AS invitedBy
+        FROM invitations i JOIN users u ON u.id=i.invited_by
+        WHERE i.expires_at>? ORDER BY i.expires_at, i.email`).all(Date.now());
+      const signup = signupSettings(db);
+      const policy = policySettings(db);
+      return answer({ users, invitations, settings: {
+        openSignup: signup.openSignup, signupDomains: signup.signupDomains.join(', '),
+        policyOperator: policy.operator, policyContactEmail: policy.contactEmail,
+        retentionDays: policy.retentionDays, policyUpdatedAt: policy.updatedAt,
+      } });
     }
     if (path.startsWith('/api/auth/google')) {
       if (!google) fail(404, 'College sign-in is not configured.', 'oauth_unavailable');
@@ -221,6 +284,36 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
         onInvitation?.(email, secret, user);
       });
       return answer({ token: secret });
+    }
+    if (path === '/api/auth/signup-settings') {
+      if (!user) fail(401, 'Sign in to change signup settings.', 'unauthorized');
+      if (user.role !== 'admin') fail(403, 'Only workspace admins can change signup settings.', 'forbidden');
+      if (typeof input.openSignup !== 'boolean') fail(400, 'Choose whether self-signup is open.');
+      const signupDomains = cleanDomains(input.signupDomains, fail);
+      await atomic(db, () => {
+        putSetting(db, 'open_signup', input.openSignup ? '1' : '0');
+        putSetting(db, 'signup_domains', signupDomains.join(','));
+      });
+      return answer({ openSignup: input.openSignup, signupDomains: signupDomains.join(', ') });
+    }
+    if (path === '/api/auth/policy-settings') {
+      if (!user) fail(401, 'Sign in to change workspace policies.', 'unauthorized');
+      if (user.role !== 'admin') fail(403, 'Only workspace admins can change workspace policies.', 'forbidden');
+      const operator = typeof input.operator === 'string' ? input.operator.trim() : '';
+      if (!operator || operator.length > 120 || !operator.isWellFormed() || /\p{Cc}/u.test(operator))
+        fail(400, 'Enter an operator or workspace name up to 120 characters.');
+      const rawContact = typeof input.contactEmail === 'string' ? input.contactEmail.trim() : '';
+      const contactEmail = rawContact ? validEmail(rawContact, fail) : '';
+      if (!Number.isSafeInteger(input.retentionDays) || input.retentionDays < 30 || input.retentionDays > 3650)
+        fail(400, 'Retention review period must be between 30 and 3650 days.');
+      const updatedAt = new Date().toISOString();
+      await atomic(db, () => {
+        putSetting(db, 'policy_operator', operator);
+        putSetting(db, 'policy_contact', contactEmail);
+        putSetting(db, 'retention_days', input.retentionDays);
+        putSetting(db, 'policy_updated_at', updatedAt);
+      });
+      return answer({ policy: policySettings(db) });
     }
     if (path === '/api/auth/suspend' || path === '/api/auth/reactivate') {
       if (!user) fail(401, 'Sign in to manage researcher access.', 'unauthorized');
@@ -292,19 +385,26 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
     const setup = path === '/api/auth/setup';
     if (!setup && path !== '/api/auth/register') return false;
     const { name, email, password } = newIdentity(input, fail);
-    const inviteHash = await digest(typeof input.token === 'string' ? input.token.trim() : '');
+    const inviteToken = typeof input.token === 'string' ? input.token.trim() : '';
+    const inviteHash = await digest(inviteToken);
     function checkAdmission() {
       if (setup) {
         if (!needsSetup()) fail(409, 'The workspace has already been set up.', 'already_configured');
         if (setupKey && (typeof input.setupKey !== 'string' || !compareSecret(input.setupKey, setupKey))) {
           fail(403, 'The setup key is incorrect.', 'invalid_setup_key');
         }
-      } else {
+      } else if (inviteToken) {
         const invited = db.prepare('SELECT 1 FROM invitations WHERE email=? AND digest=? AND expires_at>?')
           .get(email, inviteHash, Date.now());
         if (!invited || account(email)) {
           fail(403, 'The invitation has expired or does not match this email.', 'invalid_invitation');
         }
+      } else {
+        const signup = signupSettings(db);
+        if (!signup.openSignup) fail(403, 'An invitation is required to join this workspace.', 'invitation_required');
+        if (account(email)) fail(409, 'This email already has an account.', 'already_member');
+        if (signup.signupDomains.length && !signup.signupDomains.some(domain => email.endsWith('@' + domain)))
+          fail(403, 'Self-signup is open only for allowed college email domains.', 'email_domain_not_allowed');
       }
     }
     checkAdmission();
@@ -317,7 +417,7 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
     await atomic(db, () => {
       // Admission may have changed while scrypt ran; consume it exactly once.
       checkAdmission();
-      if (!setup) db.prepare('DELETE FROM invitations WHERE digest=?').run(inviteHash);
+      if (!setup && inviteToken) db.prepare('DELETE FROM invitations WHERE digest=?').run(inviteHash);
       db.prepare('INSERT INTO users(id,name,email,role,salt,password_hash,created_at) VALUES(?,?,?,?,?,?,?)')
         .run(identity.id, name, email, identity.role, salt, hash, Date.now());
       createSession(oldDigest, identity.id, secretDigest);

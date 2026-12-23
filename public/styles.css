@@ -36,6 +36,8 @@ main[aria-busy="true"] { cursor:progress }
 .skip:focus { transform:none }
 .foot { display:flex; align-items:center; justify-content:space-between; gap:18px; padding-block:24px; border-top:1px solid var(--line); color:var(--muted); font-size:.8rem }
 .foot span:first-child { font:1.23rem var(--serif); letter-spacing:-.035em; color:var(--ink) }
+.foot-links { display:flex; align-items:center; flex-wrap:wrap; gap:14px; font-size:.78rem }
+.foot-links a:hover { color:var(--ink); text-decoration:underline; text-underline-offset:3px }
 .icon { display:inline-block; height:18px; width:18px; flex:none; vertical-align:-.23em }
 .kicker,.list-caption,.tiny,.tab-count,.hint,.muted,.source-url,.byline,.row-date { color:var(--muted) }
 .kicker { display:flex; align-items:center; gap:9px; font:600 .72rem/1.45 var(--mono); text-transform:uppercase; letter-spacing:.106em }
@@ -214,6 +216,7 @@ dialog .form-actions { border-top:1px solid var(--line); padding-top:17px }
 .module-title { margin-bottom:11px; padding:0 0 12px; border-bottom:1px solid var(--line) }
 .module-title:hover { color:var(--violet) }
 .module-title .icon:last-child { margin-left:auto }
+.module-title .pill { margin-left:auto }
 .module-title h3 { font:500 1.47rem/1.3 var(--serif); letter-spacing:-.032em }
 .module .muted { padding-block:4px 8px }
 .mini-row { justify-content:space-between; gap:14px; padding:7px 0; font-size:.94rem; border-radius:3px }
@@ -227,6 +230,13 @@ dialog .form-actions { border-top:1px solid var(--line); padding-top:17px }
 .paper h2 { font-size:clamp(2.1rem,4vw,3.4rem); margin:20px 0 24px }
 .paper .prose,.release-part>.prose { font:1.21rem/1.76 var(--serif); color:#2c2838 }
 .paper.thread h2 { font-size:clamp(1.86rem,3vw,2.5rem); margin:0 0 10px }
+.paper.policy h3 { font:500 1.55rem/1.28 var(--serif); letter-spacing:-.025em; margin:28px 0 10px }
+.paper.policy h3:first-of-type { margin-top:24px }
+.paper.policy p,.paper.policy li { font-size:1rem; line-height:1.68; color:#2c2838 }
+.paper.policy .policy-lead { font-size:1.12rem; color:#433a5a }
+.paper.policy ul { margin:8px 0 0; padding-left:22px; display:grid; gap:8px }
+.policy-links { margin-top:4px; gap:18px }
+.admin-block { margin-top:32px }
 .thread .prose { margin-top:19px; font-family:var(--sans); font-size:1rem }
 .comments { margin:15px 0 30px }
 .comment { align-items:flex-start }
@@ -247,6 +257,7 @@ dialog .form-actions { border-top:1px solid var(--line); padding-top:17px }
 .source-card { padding:21px; border:1px solid var(--line); border-radius:10px; background:var(--white); min-width:0; align-self:start }
 .source-card h3 { margin:18px 0 3px; font:500 1.52rem/1.25 var(--serif); letter-spacing:-.027em }
 .source-card .icon { vertical-align:baseline }
+.source-file { margin-top:10px }
 .source-top { flex-wrap:wrap; gap:10px }
 .stance.supports { background:var(--mint); color:#1b4932 }
 .stance.challenges { background:var(--peach); color:#853909 }
@@ -524,4 +535,115 @@ main>.proposal-panel { max-width:815px }
 .form-error .text-link { margin-top:4px }
 @media(max-width:760px) {
   .section-head>.actions { flex:0 1 auto }
+}
+
+/* Theme switcher: system, light, dark */
+.mast-right { gap:14px }
+.theme-switcher { --theme-option:0; position:relative; display:inline-flex; align-items:center; flex:none; padding:3px; border-radius:999px; background:var(--white); box-shadow:inset 0 0 0 1px var(--line); animation:theme-switcher-in .3s ease both }
+.theme-thumb { position:absolute; top:3px; left:3px; width:32px; height:32px; border-radius:50%; border:1px solid var(--line); background:var(--paper); box-shadow:0 1px 2px #0000000d; transform:translateX(calc(var(--theme-option) * 32px)); transition:transform .45s cubic-bezier(.34,1.56,.64,1),background .2s,border-color .2s; pointer-events:none }
+.theme-option { position:relative; z-index:1; width:32px; height:32px; display:grid; place-items:center; border-radius:50%; color:var(--muted); cursor:pointer; transition:color .2s }
+.theme-option:hover,.theme-option[aria-checked="true"] { color:var(--ink) }
+.theme-option .icon { width:16px; height:16px; vertical-align:0 }
+@keyframes theme-switcher-in { from { opacity:0 } to { opacity:1 } }
+
+/* Dark theme keeps the paper-and-ink identity with a violet-tinted night palette. */
+@media screen {
+  html[data-theme="dark"] {
+    --paper:#13111a; --white:#1b1825; --ink:#f0edf7; --muted:#aaa4bb;
+    --line:#332e42; --dark-line:#554d69; --lilac:#2b2440; --violet:#b9a4ff;
+    --mint:#214136; --red:#ff9d91; --peach:#4b2f26;
+  }
+  html[data-theme="dark"], html[data-theme="dark"] body { background:var(--paper); color:var(--ink) }
+  html[data-theme="dark"] :focus-visible { outline-color:#b9a4ff }
+  html[data-theme="dark"] ::selection { color:#fff; background:#6f5bb8 }
+  html[data-theme="dark"] .lead { color:#c9c2d8 }
+  html[data-theme="dark"] .line-clamp { color:#b9b3c7 }
+  html[data-theme="dark"] .byline { color:#b0a9c2 }
+  html[data-theme="dark"] .btn:hover,
+  html[data-theme="dark"] .icon-btn:hover { background:#282234; border-color:var(--ink) }
+  html[data-theme="dark"] .btn.primary { background:#c7b6ff; border-color:#c7b6ff; color:#171225 }
+  html[data-theme="dark"] .btn.primary:hover { background:#d9ceff; border-color:#d9ceff }
+  html[data-theme="dark"] .btn.plain:hover { background:#282234 }
+  html[data-theme="dark"] .btn.danger { background:#b83a33; border-color:#b83a33; color:#fff }
+  html[data-theme="dark"] .btn.danger:hover { background:#cf4b43; border-color:#cf4b43 }
+  html[data-theme="dark"] .pill,
+  html[data-theme="dark"] .stage,
+  html[data-theme="dark"] .stance { background:#2a2637; color:#cbc5d8 }
+  html[data-theme="dark"] .stage.question,
+  html[data-theme="dark"] .stage.review,
+  html[data-theme="dark"] .stance.context { background:var(--lilac); color:#d7caff }
+  html[data-theme="dark"] .stage.researching,
+  html[data-theme="dark"] .stage.published,
+  html[data-theme="dark"] .stance.supports { background:var(--mint); color:#a7e8c6 }
+  html[data-theme="dark"] .stage.writing { background:#44391f; color:#f4d488 }
+  html[data-theme="dark"] .stance.challenges { background:var(--peach); color:#ffb594 }
+  html[data-theme="dark"] .dot { background:#b9a4ff }
+  html[data-theme="dark"] .dot.supports { background:#54c894 }
+  html[data-theme="dark"] .dot.challenges { background:#f08a56 }
+  html[data-theme="dark"] .dot.context { background:#b9a4ff }
+  html[data-theme="dark"] #notice { background:#2a2439; color:#f5f1ff; border:1px solid #4b4263; box-shadow:0 10px 30px #00000066 }
+  html[data-theme="dark"] .avatar { background:#2c5143; color:#d7f5e6 }
+  html[data-theme="dark"] .account-menu { box-shadow:0 16px 38px #00000066 }
+  html[data-theme="dark"] .theme-thumb { box-shadow:0 1px 3px #00000055 }
+  html[data-theme="dark"] .hero,
+  html[data-theme="dark"] .desk-hero,
+  html[data-theme="dark"] .auth-art,
+  html[data-theme="dark"] .question-card { border-color:#463c69 }
+  html[data-theme="dark"] .release-head { background:#1e332a; border-color:#355246 }
+  html[data-theme="dark"] .hero .kicker,
+  html[data-theme="dark"] .desk-hero .kicker,
+  html[data-theme="dark"] .auth-art .kicker,
+  html[data-theme="dark"] .question-card .kicker { color:#cdbff5 }
+  html[data-theme="dark"] .release-head .kicker { color:#9de3c0 }
+  html[data-theme="dark"] .release-head .byline { color:#a9c4b5 }
+  html[data-theme="dark"] .entry:hover,
+  html[data-theme="dark"] .mini-row:hover,
+  html[data-theme="dark"] .contents-item:hover { background:#221d2f }
+  html[data-theme="dark"] .empty { background:#1a1723; border-color:#3b354b }
+  html[data-theme="dark"] input:not([type=checkbox]),
+  html[data-theme="dark"] textarea,
+  html[data-theme="dark"] select { border-color:#4b4360; background:var(--white); color:var(--ink) }
+  html[data-theme="dark"] input::placeholder,
+  html[data-theme="dark"] textarea::placeholder { color:#8f88a1 }
+  html[data-theme="dark"] .field label,
+  html[data-theme="dark"] legend { color:#e4dff0 }
+  html[data-theme="dark"] .form-error { color:#ffb4aa; background:#3a1e1e; border-color:#6e3230 }
+  html[data-theme="dark"] .warning,
+  html[data-theme="dark"] .conflict { background:#3a2e1c; border-color:#6b5631 }
+  html[data-theme="dark"] .warning .choice { border-color:#6b5631 }
+  html[data-theme="dark"] dialog { box-shadow:0 25px 90px #00000099 }
+  html[data-theme="dark"] dialog::backdrop { background:#08060dbb }
+  html[data-theme="dark"] .question-card .prose { color:#d4cbe6 }
+  html[data-theme="dark"] .paper .prose,
+  html[data-theme="dark"] .release-part>.prose,
+  html[data-theme="dark"] .paper.policy p,
+  html[data-theme="dark"] .paper.policy li { color:#e4def0 }
+  html[data-theme="dark"] .paper.policy .policy-lead { color:#d0c8e2 }
+  html[data-theme="dark"] .invite-tip { background:#27213a }
+  html[data-theme="dark"] .citation { background:#241f30 }
+  html[data-theme="dark"] .entry-check { color:#cdbff5 }
+  html[data-theme="dark"] .entry-check .pill { background:var(--lilac); color:#d7caff }
+  html[data-theme="dark"] .contribute { background:#262036; border-color:#463b68 }
+  html[data-theme="dark"] .contribute .muted { color:#cdc5de }
+  html[data-theme="dark"] .proposal-card .decision { background:#262133 }
+  html[data-theme="dark"] .review-link { background:var(--lilac); border-color:#4a3d70; color:#d7caff }
+  html[data-theme="dark"] .review-link:hover { background:#3c3258; border-color:#6d5b9e }
+  html[data-theme="dark"] .review-notice { background:#27213a; border-color:#4a3d70; color:#d7caff }
+  html[data-theme="dark"] .tab-count { background:var(--lilac); color:#d7caff }
+  html[data-theme="dark"] .archived-note { background:#332c1c; border-color:#635534 }
+  html[data-theme="dark"] .references .text-link { color:#cdbff5 }
+  html[data-theme="dark"] .plate circle.mint-sun { fill:#3d7a63 }
+  html[data-theme="dark"] .plate g[stroke="#77669b"] { stroke:#9a88c9 }
+  html[data-theme="dark"] .plate g[fill="none"][stroke="#231c3e"] { stroke:#d9cff5 }
+  html[data-theme="dark"] .plate circle[fill="#ff996e"] { stroke:#d9cff5 }
+  html[data-theme="dark"] .plate circle[fill="#231c3e"] { fill:#e8e1ff }
+  html[data-theme="dark"] .mark path[fill="#8561df"] { fill:#9a7cf0 }
+  html[data-theme="dark"] .mark path[stroke="#faf9f4"] { stroke:#13111a }
+}
+@media screen and (max-width:520px) {
+  .mast .nav-name { display:none }
+}
+@media screen and (max-width:760px) {
+  html[data-theme="dark"] .tabs a { background:#211d2c }
+  html[data-theme="dark"] .tabs a[aria-current] { background:var(--lilac) }
 }

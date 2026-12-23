@@ -39,17 +39,21 @@ export function checkOrigin(req, origin) {
   }
 }
 
-export async function readBody(req) {
+export const uploadBodyLimit = 8 * 1024 * 1024;
+export function requestBodyLimit(url, method) {
+  return method === 'POST' && /^\/api\/projects\/[^/]+\/evidence$/u.test(url.pathname) ? uploadBodyLimit : 256 * 1024;
+}
+
+export async function readBody(req, sizeLimit = 256 * 1024) {
   const type = req.headers.get('content-type') ?? '';
   if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?\s*$/i.test(type) ||
       (req.headers.get('content-encoding') && req.headers.get('content-encoding') !== 'identity')) {
     fail(415, 'Send an application/json request.', 'json_required');
   }
-  const sizeLimit = 256 * 1024;
   const declared = Number(req.headers.get('content-length') ?? 0);
-  if (declared > sizeLimit) fail(413, 'The request exceeds 256 KiB.', 'body_too_large');
+  if (declared > sizeLimit) fail(413, 'The request is too large.', 'body_too_large');
   const bytes = new Uint8Array(await req.arrayBuffer());
-  if (bytes.length > sizeLimit) fail(413, 'The request exceeds 256 KiB.', 'body_too_large');
+  if (bytes.length > sizeLimit) fail(413, 'The request is too large.', 'body_too_large');
   let data;
   try {
     data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));

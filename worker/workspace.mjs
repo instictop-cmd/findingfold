@@ -10,7 +10,7 @@ import { deliverEmail, initEmail, queueEmail } from './email.mjs';
 import { createGoogleAuth } from './google.mjs';
 import { handleNotifications, initNotifications, notify } from './notifications.mjs';
 import { openDoDb } from './do-db.mjs';
-import { RequestError, checkOrigin, errorResponse, fail, jsonResponse, readBody, securityHeaders } from './http.mjs';
+import { RequestError, checkOrigin, errorResponse, fail, jsonResponse, readBody, requestBodyLimit, securityHeaders } from './http.mjs';
 
 export class Workspace extends DurableObject {
   constructor(ctx, env) {
@@ -146,7 +146,11 @@ export class Workspace extends DurableObject {
         failWith(405, 'Unsupported method.', 'method_not_allowed');
       }
       if (url.pathname === '/api/auth/config' && request.method === 'GET') {
-        json({ google: Boolean(this.env.GOOGLE_CLIENT_ID), setupRequired: !db.prepare('SELECT 1 FROM users LIMIT 1').get() });
+        const openSignup = db.prepare("SELECT value FROM workspace_settings WHERE key='open_signup'").get()?.value === '1';
+        const signupDomains = (db.prepare("SELECT value FROM workspace_settings WHERE key='signup_domains'").get()?.value || '')
+          .split(',').map(value => value.trim()).filter(Boolean);
+        json({ google: Boolean(this.env.GOOGLE_CLIENT_ID), setupRequired: !db.prepare('SELECT 1 FROM users LIMIT 1').get(),
+          openSignup, signupDomains });
         return response;
       }
       if (url.pathname === '/api/health' && request.method === 'GET') {
@@ -158,7 +162,7 @@ export class Workspace extends DurableObject {
       let input;
       if (!['GET', 'HEAD'].includes(request.method)) {
         checkOrigin(request, origin?.origin);
-        input = await readBody(request);
+        input = await readBody(request, requestBodyLimit(url, request.method));
       }
       // Session keys use Web Crypto, so lookup is asynchronous here.
       const user = await this.auth.lookup(request);

@@ -75,6 +75,7 @@ initResearch(db);
 const files = new Map([
   ['/', ['index.html', 'text/html']],
   ['/index.html', ['index.html', 'text/html']],
+  ['/theme.js', ['theme.js', 'text/javascript']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/styles.css', ['styles.css', 'text/css']],
 ]);
@@ -103,13 +104,12 @@ function checkOrigin(req) {
     fail(403, 'Use this workspace’s own address to make changes.', 'origin_required');
   }
 }
-async function readBody(req) {
+async function readBody(req, sizeLimit = 256 * 1024) {
   if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?\s*$/i.test(req.headers['content-type'] ?? '') ||
       (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity')) {
     fail(415, 'Send an application/json request.', 'json_required');
   }
-  const sizeLimit = 256 * 1024;
-  const tooLarge = () => fail(413, 'The request exceeds 256 KiB.', 'body_too_large');
+  const tooLarge = () => fail(413, 'The request is too large.', 'body_too_large');
   if (Number(req.headers['content-length'] ?? 0) > sizeLimit) tooLarge();
   let size = 0;
   const chunks = [];
@@ -170,7 +170,8 @@ async function serve(req, res) {
       checkOrigin(req);
       limit('write:' + peer, 240, 60_000);
       if (url.pathname.startsWith('/api/auth/')) limit('auth:' + peer, 60, 60_000);
-      input = await readBody(req);
+      const upload = req.method === 'POST' && /^\/api\/projects\/[^/]+\/evidence$/u.test(url.pathname);
+      input = await readBody(req, upload ? 8 * 1024 * 1024 : undefined);
     }
     const ctx = { db, req, res, url, user: await auth.lookup(req), json, body: async () => input, fail };
     if (await auth.handle(ctx)) return;

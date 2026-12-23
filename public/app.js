@@ -9,7 +9,7 @@ const tabs = {
   overview:['Overview','grid'], notebook:['Notebook','book'], evidence:['Evidence','link'],
   discussion:['Discussion','chat'], tasks:['Tasks','check'], people:['People','people'], releases:['Releases','globe']
 }
-const state = {user:null, setupRequired:false, google:false, serial:0, next:null}
+const state = {user:null, setupRequired:false, google:false, openSignup:false, signupDomains:[], serial:0, next:null}
 const enc = encodeURIComponent
 const dateFormat = new Intl.DateTimeFormat('en', {day:'numeric', month:'short', year:'numeric'})
 const timestamp = new Intl.DateTimeFormat('en', {day:'numeric', month:'short', year:'numeric', hour:'numeric', minute:'2-digit'})
@@ -62,7 +62,10 @@ const paths = {
   edit:'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4',
   clock:'M3 12a9 9 0 1 1 9 9 9 9 0 0 1-7-3M3 6v6h6M12 7v6l3 2',
   copy:'M9 9h12v12H9zM5 15H3V3h12v2', download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
-  down:'m6 9 6 6 6-6', back:'M19 6H9a5 5 0 0 0 0 10h11M15 11l5 5-5 5'
+  down:'m6 9 6 6 6-6', back:'M19 6H9a5 5 0 0 0 0 10h11M15 11l5 5-5 5',
+  monitor:'M3 4h18v12H3zM8 20h8M12 16v4',
+  sun:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41',
+  moon:'M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z'
 }
 function icon(name) {
   return s('svg',{class:'icon',viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':1.75,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'},
@@ -151,6 +154,58 @@ function failure(err) {
 }
 function authHref() { return state.setupRequired?'#/setup':'#/signin' }
 function authText() { return state.setupRequired?'Set up workspace':'Sign in' }
+const themeOptions=[['system','System','monitor'],['light','Light','sun'],['dark','Dark','moon']]
+function syncThemeSwitchers() {
+  const api=window.FindingfoldTheme
+  if (!api) return
+  const index=Math.max(0,themeOptions.findIndex(option=>option[0]===api.preference()))
+  document.querySelectorAll('.theme-switcher').forEach(group=>{
+    group.style.setProperty('--theme-option',String(index))
+    group.querySelectorAll('.theme-option').forEach((button,i)=>{
+      const active=i===index
+      button.setAttribute('aria-checked',active?'true':'false')
+      button.tabIndex=active?0:-1
+    })
+  })
+}
+function themeSwitcher() {
+  const api=window.FindingfoldTheme
+  let active=Math.max(0,themeOptions.findIndex(option=>option[0]===(api?.preference?.()||'system')))
+  const group=div('theme-switcher')
+  group.setAttribute('role','radiogroup')
+  group.setAttribute('aria-label','Color theme')
+  const thumb=span('theme-thumb')
+  thumb.setAttribute('aria-hidden','true')
+  group.style.setProperty('--theme-option',String(active))
+  const buttons=themeOptions.map(([value,label,symbol],i)=>{
+    const button=h('button',{type:'button',class:'theme-option',role:'radio','aria-checked':i===active?'true':'false',
+      'aria-label':'Switch to '+label.toLowerCase()+' theme',title:label+' theme',tabIndex:i===active?0:-1},icon(symbol))
+    button.addEventListener('click',()=>select(value))
+    return button
+  })
+  function select(value) {
+    const index=themeOptions.findIndex(option=>option[0]===value)
+    if (index<0) return
+    active=index
+    api?.set?.(value)
+    group.style.setProperty('--theme-option',String(active))
+    buttons.forEach((button,i)=>{
+      const current=i===active
+      button.setAttribute('aria-checked',current?'true':'false')
+      button.tabIndex=current?0:-1
+    })
+  }
+  group.addEventListener('keydown',event=>{
+    if (!['ArrowLeft','ArrowRight'].includes(event.key)) return
+    event.preventDefault()
+    const next=(active+(event.key==='ArrowRight'?1:-1)+themeOptions.length)%themeOptions.length
+    select(themeOptions[next][0])
+    buttons[next].focus()
+  })
+  group.append(thumb,...buttons)
+  return group
+}
+window.FindingfoldTheme?.onChange?.(()=>syncThemeSwitchers())
 function nav(current) {
   const user=state.user
   const navlink=(key, href, label, symbol)=>h('a',{class:'navlink',href,'aria-current':current===key?'page':null},icon(symbol),label)
@@ -159,7 +214,7 @@ function nav(current) {
     div('account-menu',h('strong',{},user.name),p('muted',user.email),pill(user.role),
       btn('Change password',()=>{ account.open=false; changePassword() },'menu-action','lock'),
       user.role==='admin' && btn('Invite researcher',()=>{ account.open=false; invite() },'menu-action','people'),
-      user.role==='admin' && btn('Manage accounts',()=>{ account.open=false; manageAccounts() },'menu-action','lock'),
+      user.role==='admin' && btn('Admin dashboard',()=>{ account.open=false; go('#/admin') },'menu-action','lock'),
       btn('Sign out',async()=>{
         account.open=false
         try {
@@ -175,8 +230,9 @@ function nav(current) {
     link(user?'#/desk':'#/library','brand',mark(),'Findingfold'),
     h('nav',{'aria-label':'Main'},user && navlink('desk','#/desk','My desk','grid'),navlink('library','#/library','Public library','globe'),
       user&&navlink('contributions','#/contributions','My contributions','chat'),
-      user&&navlink('notifications','#/notifications','Notices','clock')),
-    div('mast-right',account || link(authHref(),'btn primary small-btn',authText(),icon('right')))))
+      user&&navlink('notifications','#/notifications','Notices','clock'),
+      user?.role==='admin'&&navlink('admin','#/admin','Admin','people')),
+    div('mast-right',themeSwitcher(),account || link(authHref(),'btn primary small-btn',authText(),icon('right')))))
 }
 document.addEventListener('click',event=>{
   const menu=document.querySelector('details.account[open]')
@@ -337,24 +393,156 @@ function invite() {
       p('muted','Share this privately with '+data.email+'. The code expires in 48 hours and works once. No email has been sent.'),
       field('token','Invite code',{value:token,readonly:true,autocomplete:'off'}),
       div('actions',copyButton('Join Findingfold at '+href+' using '+data.email+' and this invite code: '+token,'Copy invitation'),
-        btn('Done',closePopup,'btn primary small-btn'))))
+        btn('Done',()=>done('Invitation created.'),'btn primary small-btn'))))
   },{cancel:true}))
 }
-function manageAccounts() {
-  const email=field('email','Account email',{type:'email',maxlength:254,autocomplete:'off'})
-  const action=field('action','Change access',{choices:{suspend:'Suspend access',reactivate:'Restore access'},value:'suspend'})
-  const confirm=checkbox('confirm','yes','Apply this change to the researcher account above.',true)
-  const reset=()=>{confirm.querySelector('input').checked=false}
-  email.addEventListener('input',reset)
-  action.addEventListener('change',reset)
-  popup('Manage researcher access',form([
-    p('muted','Suspending a member signs them out and blocks sign-in. Their work and project memberships stay intact. Restoring access lets them sign in again.'),
-    email,action,confirm
-  ],'Apply access change',async data=>{
-    if(!['suspend','reactivate'].includes(data.action)||data.confirm!=='yes')throw new Error('Choose an access change and confirm it.')
-    await post('/api/auth/'+data.action,{email:data.email})
-    done(data.action==='suspend'?'Researcher access suspended.':'Researcher access restored.')
+function adminCard(title,symbol,status,copy,actionLabel,onAction) {
+  return h('section',{class:'module'},div('module-title',icon(symbol),heading(3,title),pill(status)),
+    p('muted',copy),div('actions',btn(actionLabel,onAction,'btn small-btn','edit')))
+}
+async function adminPage() {
+  const {users,invitations,settings}=await request('/api/admin/dashboard')
+  const signupEditor=()=>{
+    const openChoice=checkbox('openSignup','yes','Allow people to create their own account without an invitation.')
+    if (settings.openSignup) openChoice.querySelector('input').checked=true
+    popup('Signup settings',form([
+      p('muted','Open signup lets people create an account from the Join workspace page. You can limit it to college email domains.'),
+      openChoice,
+      field('signupDomains','Allowed email domains (optional)',{required:false,value:settings.signupDomains,maxlength:500,
+        placeholder:'srmap.edu.in, students.srmap.edu.in',help:'Comma-separated domains. Leave blank to allow any email while open signup is on.'})
+    ],'Save signup settings',async data=>{
+      await post('/api/auth/signup-settings',{openSignup:data.openSignup==='yes',signupDomains:data.signupDomains})
+      done('Signup settings saved.')
+    },{cancel:true}))
+  }
+  const policyEditor=()=>popup('Policy and retention settings',form([
+    p('muted','These details appear on the public Privacy policy, Terms of use, and Data retention pages.'),
+    field('operator','Workspace or operator name',{maxlength:120,value:settings.policyOperator}),
+    field('contactEmail','Privacy contact email (optional)',{required:false,type:'email',maxlength:254,value:settings.policyContactEmail,
+      help:'Shown to people who need help or want data removed.'}),
+    field('retentionDays','Retention review period (days)',{type:'number',min:30,max:3650,value:String(settings.retentionDays),
+      help:'How often the operator reviews archived or inactive data. Use 30 to 3650 days.'})
+  ],'Save policy settings',async data=>{
+    await post('/api/auth/policy-settings',{operator:data.operator,contactEmail:data.contactEmail,retentionDays:Number(data.retentionDays)})
+    done('Policy settings saved.')
   },{cancel:true}))
+  const toggleAccess=user=>confirmAction(user.suspended?'Restore access?':'Suspend access?',user.suspended?
+    user.name+' will be able to sign in again. They will need to sign in again on every device.':
+    user.name+' will be signed out and blocked from signing in. Their projects, memberships, and work stay intact.',
+    user.suspended?'Restore access':'Suspend access',async()=>{
+      await post('/api/auth/'+(user.suspended?'reactivate':'suspend'),{email:user.email})
+      done(user.suspended?'Researcher access restored.':'Researcher access suspended.')
+    },!user.suspended)
+  const domainCopy=settings.signupDomains?' Allowed domains: '+settings.signupDomains+'.':' Any email address can join while it is open.'
+  setPage('Admin dashboard',
+    sectionTitle('Admin dashboard','Manage workspace accounts, invitations, signup rules, and public policies.',
+      btn('Invite researcher',invite,'btn primary','people')),
+    div('modules',
+      adminCard('Self-signup','people',settings.openSignup?'Open':'Invite only',
+        (settings.openSignup?'People can create their own account without an invitation.':'New accounts need an invitation from an admin.')+domainCopy,
+        'Signup settings',signupEditor),
+      adminCard('Policy and retention','lock','Every '+settings.retentionDays+' days',
+        'Set the operator name, privacy contact, and retention review period shown on the public policy pages.',
+        'Edit policies',policyEditor)),
+    div('admin-block',sectionTitle('All accounts',count(users.length,'account')+' in this workspace.')),
+    div('members',users.map(user=>div('person',span('avatar',initials(user.name)),
+      div('person-name',h('strong',{},user.name,user.id===state.user.id?' (you)':''),
+        p('tiny',user.email+' · joined '+date(user.createdAt)+' · '+count(user.projectCount,'project'))),
+      user.role==='admin'?pill('Admin'):[
+        pill(user.suspended?'Suspended':'Active'),
+        btn(user.suspended?'Restore access':'Suspend access',()=>toggleAccess(user),'btn small-btn')
+      ]))),
+    div('admin-block',sectionTitle('Pending invitations','Unused invitation codes that have not expired yet.')),
+    invitations.length?div('members',invitations.map(invitation=>div('person',span('avatar',icon('people')),
+      div('person-name',h('strong',{},invitation.email),
+        p('tiny','Invited by '+invitation.invitedBy+' · expires '+date(invitation.expiresAt,true))),
+      pill('Pending')))):
+      empty('people','No pending invitations','Create an invitation when you want to add someone manually.'))
+}
+
+function policySection(title,...content) {
+  return [heading(3,title),...content]
+}
+function policyList(items) {
+  return h('ul',{},items.map(item=>h('li',{},item)))
+}
+async function policyPage(kind) {
+  const {policy}=await request('/api/workspace-policy')
+  const contact=policy.contactEmail||'your workspace administrator'
+  const days=policy.retentionDays
+  const updated=policy.updatedAt?' · Last updated '+date(policy.updatedAt):''
+  const titles={privacy:'Privacy policy',terms:'Terms of use',retention:'Data retention'}
+  let blocks=[]
+  if (kind==='privacy') {
+    blocks=[
+      policySection('Who runs this workspace',
+        p('','{operator} runs this workspace. For privacy questions or data requests, contact {contact}.'.replace('{operator}',policy.operator).replace('{contact}',contact))),
+      policySection('What we store',policyList([
+        'Account details: name, email, and a password hash for local sign-in. On Cloudflare, Google sign-in stores only the Google account ID and verified email, never Google tokens.',
+        'Research content: project questions, notebook pages and revisions, source links and notes, uploaded files, discussions, tasks, releases, reader contributions, and owner decisions.',
+        'A single sign-in cookie, in-app notices, and optional notification emails.',
+        'No analytics, advertising trackers, or third-party tracking scripts.'
+      ])),
+      policySection('Who can see it',policyList([
+        'Private project content and uploaded files: only members of that project.',
+        'A public release: only the selected documents, sources, files, and summary, readable by anyone.',
+        'Private contributions: the reader who sent the contribution and the project owner.',
+        'Workspace admins: the account list (name, email, role, joined date, status, project count). Admin tools do not open private projects.',
+        'The workspace operator controls the server, database, and backups and can access stored data for operations and support.'
+      ])),
+      policySection('Uploaded files',p('','Files are stored inside the workspace database and follow the same project and release rules. Each file can be up to 5 MB. Upload only files you have permission to store or share.')),
+      policySection('Retention',p('','The operator reviews archived or inactive data after '+days+' days. Data is not deleted automatically. The Data retention page explains what is kept and how to ask for removal.')),
+      policySection('Your choices',policyList([
+        'Ask '+contact+' to correct or remove your account or project data.',
+        'Withdrawing a release stops its public link, but copies others already saved cannot be recalled.',
+        'Suspending an account blocks sign-in and ends active sessions while keeping the person’s work.'
+      ])),
+      policySection('Pilot notice',p('','Findingfold is a research pilot and has not had an independent security audit. Do not store participant records, regulated data, or secrets. Your institution should review this policy before real use.'))
+    ]
+  } else if (kind==='terms') {
+    blocks=[
+      policySection('Using this workspace',p('','By creating an account or using this Findingfold workspace, you agree to these terms. Use it only for lawful research and education, and follow your institution’s rules.')),
+      policySection('Your content',p('','You keep ownership of the work you add. You give the workspace operator permission to store, display, back up, and process that content to run the service. Only upload material you have the right to use.')),
+      policySection('Public releases',p('','Content selected for a public release can be read, cited, and copied by anyone. Withdrawal stops the public link but cannot retrieve copies already saved. Do not publish private personal data or secrets.')),
+      policySection('Acceptable use',policyList([
+        'Do not upload malware, illegal content, or material that violates privacy or research-ethics rules.',
+        'Do not try to access projects, accounts, or files you are not allowed to see.',
+        'Do not abuse, disrupt, or overload the workspace.',
+        'Do not store participant records, regulated data, or secrets without operator and institutional approval.'
+      ])),
+      policySection('Operator actions',p('','The workspace operator may suspend accounts, withdraw releases, remove content, archive a project, or close the workspace to protect users or the service.')),
+      policySection('Pilot and warranty',p('','Findingfold is a pilot provided as-is, without warranties. The operator will take reasonable care with backups, but is not liable for data loss, service interruption, or how others use public content.')),
+      policySection('Changes',p('','The operator may update these terms as the pilot changes. The current version is always shown on this page.'))
+    ]
+  } else {
+    blocks=[
+      policySection('Review period',p('','The workspace operator is '+policy.operator+'. The retention review period is '+days+' days. After this period, the operator may review archived projects, suspended accounts, and inactive data and remove what is no longer needed.')),
+      policySection('What is kept',policyList([
+        'Active projects and their notebook pages, revisions, source links, uploaded files, discussions, tasks, and releases are kept while the workspace is active.',
+        'Archived projects stay stored until the owner or operator removes them. Archiving does not delete anything.',
+        'Withdrawn releases are hidden from the public library but stay in the workspace history for the owner and audit trail.',
+        'Suspended accounts stay stored and can be restored. Suspension does not delete work or memberships.',
+        'Uploaded files stay with their source record until the operator removes the data. There is no automatic file deletion.'
+      ])),
+      policySection('Short-lived records',policyList([
+        'Sign-in sessions expire after 7 days; signing out removes the current session.',
+        'Invitations expire after 48 hours and work once.',
+        'Password-reset links (Cloudflare email mode) expire after 30 minutes and work once.',
+        'Rate-limit counters are kept in memory and reset when the service restarts.'
+      ])),
+      policySection('Backups',p('','The workspace operator controls backups. Copies may be kept on the server or off-site for disaster recovery. Deleted data can remain in backups until the backup rotation period ends. Cloudflare Durable Object storage is not a backup.')),
+      policySection('Deletion requests',p('','Contact '+contact+' to ask for an account, project, file, or workspace to be removed. The operator will verify the request and remove what can be removed. Public copies, audit records, and backup copies may remain as described above.'))
+    ]
+  }
+  const article=h('article',{class:'paper policy'},p('policy-lead',kind==='privacy'?'This page explains what this workspace stores, who can see it, and how to ask for changes.':kind==='terms'?'These terms explain what is expected when you use this workspace.':'These rules explain how long this workspace keeps different kinds of data and how removal works.'),...blocks.flat())
+  setPage(titles[kind],div('reading',
+    div('section-head',div('head-copy',kicker('Workspace policy'),heading(1,titles[kind]),p('muted','Run by '+policy.operator+updated)),
+      link(state.user?'#/desk':'#/library','btn small-btn',icon('left'),state.user?'My desk':'Public library')),
+    article,
+    div('actions policy-links',
+      kind!=='privacy'&&link('#/privacy','text-link','Privacy policy'),
+      kind!=='terms'&&link('#/terms','text-link','Terms of use'),
+      kind!=='retention'&&link('#/retention','text-link','Data retention'))))
 }
 function collegeSignIn(next) {
   const start='/api/auth/google/start'
@@ -387,17 +575,20 @@ function resetPassword(token) {
       link('#/signin','text-link',icon('left'),'Back to sign in'))))
 }
 function auth(mode, next) {
-  const setup=mode==='setup',login=mode==='signin'
+  const setup=mode==='setup',login=mode==='signin',open=state.openSignup&&mode==='register'
   const returnQuery=next?'?next='+enc(next):''
   const name=setup?'Set up workspace':login?'Sign in':'Join workspace'
-  const text=setup?'Create the first administrator account for this installation.':login?'Use your workspace account to access private projects.':'Use the email address and invitation code your workspace admin gave you.'
+  const domainNote=state.signupDomains.length?' Allowed emails: '+state.signupDomains.map(domain=>'@'+domain).join(', ')+'.':''
+  const text=setup?'Create the first administrator account for this installation.':login?'Use your workspace account to access private projects.':
+    open?'Create an account with your email address.'+domainNote:'Use the email address and invitation code your workspace admin gave you.'
   const authForm=form([
     !login && field('name','Display name',{autocomplete:'name',maxlength:80,help:'Your name appears on releases you publish.'}),
     field('email','Email',{type:'email',autocomplete:'email',maxlength:254}),
     field('password','Password',{type:'password',autocomplete:login?'current-password':'new-password',minlength:login?1:12,maxlength:128,
       help:!login && 'Use 12–128 characters.'}),
     setup && field('setupKey','Setup key',{type:'password',autocomplete:'off',required:false,help:'Use your installation’s setup key. Leave blank only for local setup without a key.'}),
-    mode==='register' && field('token','Invite code',{autocomplete:'off',spellcheck:'false'})
+    mode==='register' && field('token',state.openSignup?'Invite code (optional)':'Invite code',{required:!state.openSignup,autocomplete:'off',spellcheck:'false',
+      help:state.openSignup?(state.signupDomains.length?'Open signup is on for the allowed domains. Leave blank to join with an allowed email.':'Open signup is on. Leave blank to create an account, or enter an invite code.'):undefined})
   ],setup?'Create admin account':login?'Sign in':'Create account',async data=>{
     const {user}=await post('/api/auth/'+(login?'login':mode),data)
     state.user=user
@@ -408,7 +599,8 @@ function auth(mode, next) {
   setPage(name,div('auth-grid',
     div('auth-art',kicker('Findingfold  /  Research workspace'),heading(2,'One question,',h('br'),h('em',{},'many hands.')),plate()),
     div('auth-panel',heading(1,name),p('muted',text),login&&state.google&&collegeSignIn(next),!login&&authForm,
-      !setup && p('footnote',login?'Have an invitation? ':'Already a member? ',link((login?'#/register':'#/signin')+returnQuery,'underline',login?'Join workspace':'Sign in')),
+      !setup && p('footnote',login?(state.openSignup?'New here? ':'Have an invitation? '):'Already a member? ',
+        link((login?'#/register':'#/signin')+returnQuery,'underline',login?(state.openSignup?'Create an account':'Join workspace'):'Sign in')),
       next && link(next,'text-link',icon('left'),'Back to release'),
       link('#/library','text-link',icon('left'),'Public library'))))
 }
@@ -515,7 +707,7 @@ function library(data,q) {
     div('hero',div('hero-copy',kicker(span('dot'),'Research workspace'),heading(1,'Ask a question.',h('br'),h('em',{},'Build an answer.')),
       p('lead','Collect sources, write together and publish the evidence behind your findings.'),
       div('actions',link(cta,'btn primary',state.user?'Go to my desk':authText(),icon('right')),
-        !state.user&&!state.setupRequired&&link('#/register','text-link','Join with a code',icon('upRight')))),
+        !state.user&&!state.setupRequired&&link('#/register','text-link',state.openSignup?'Create an account':'Join with a code',icon('upRight')))),
       div('hero-plate',plate())),
     catalog({type:'library',endpoint:'/api/snapshots',initial:data.snapshots,nextOffset:data.nextOffset,q}))
 }
@@ -751,13 +943,40 @@ function focusSource(id) {
     return
   }
 }
+function fileSize(bytes) {
+  if(!bytes) return '0 B'
+  if(bytes<1024) return bytes+' B'
+  if(bytes<1024*1024) return (bytes/1024).toFixed(bytes<10240?1:0)+' KB'
+  return (bytes/(1024*1024)).toFixed(1)+' MB'
+}
+function fileToBase64(file) {
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader()
+    reader.onload=()=>{const result=String(reader.result||'');resolve(result.slice(result.indexOf(',')+1))}
+    reader.onerror=()=>reject(new Error('Could not read the selected file.'))
+    reader.readAsDataURL(file)
+  })
+}
+async function downloadEvidenceFile(item) {
+  try {
+    const {file}=await request(item.fileUrl)
+    const raw=atob(file.data),bytes=new Uint8Array(raw.length)
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
+    const href=URL.createObjectURL(new Blob([bytes],{type:file.type||'application/octet-stream'}))
+    const a=h('a',{href,download:file.name,hidden:true})
+    document.body.append(a);a.click();a.remove()
+    setTimeout(()=>URL.revokeObjectURL(href),5000)
+  } catch(err) { tell(err.message) }
+}
 function evidenceCard(item,publicView=false,showFullUrl=false) {
   const url=safeUrl(item.url)
   const stance=Object.hasOwn(stances,item.stance)?item.stance:'context'
   return h('article',{class:'source-card',id:'source-'+item.id,tabindex:'-1'},
     div('source-top',span('stance '+stance,span('dot '+stance),stances[stance]),!publicView&&span('tiny',byline(item))),
     heading(3,url?h('a',{href:url.href,target:'_blank',rel:'noopener noreferrer'},item.title,' ',icon('upRight')):item.title),
-    p('source-url',url&&!showFullUrl?url.host:item.url),item.note&&p('prose',item.note))
+    url&&p('source-url',!showFullUrl?url.host:item.url),
+    item.fileName&&div('source-file',btn('Download '+item.fileName+' ('+fileSize(item.fileSize)+')',()=>downloadEvidenceFile(item),'text-link','download')),
+    item.note&&p('prose',item.note))
 }
 function evidence(ctx,filter) {
   const {write,evidence:items,to}=ctx
@@ -768,17 +987,25 @@ function evidence(ctx,filter) {
       span('count',key?items.filter(x=>x.stance===key).length:items.length))))
   return [sectionTitle('Evidence','Track how each source relates to your question.',write&&btn('Add evidence',()=>evidenceEditor(ctx),'btn primary','plus')),
     items.length>0&&filters,selected.length?div('sources',selected.map(item=>evidenceCard(item))):
-      empty('link',active?'No sources in this category':'No evidence yet',active?'Select another category or return to all evidence.':'Add a source URL and note why it matters.')]
+      empty('link',active?'No sources in this category':'No evidence yet',active?'Select another category or return to all evidence.':'Add a source link or upload a file and note why it matters.')]
 }
 function evidenceEditor(ctx) {
   popup('Add evidence',form([
     field('title','Source title',{maxlength:180}),
-    field('url','Source URL',{type:'url',maxlength:2048,placeholder:'https://',help:'Use a public link without sign-in details.'}),
+    field('url','Source URL (optional with a file)',{required:false,type:'url',maxlength:2048,placeholder:'https://',help:'Use a public link without sign-in details, or upload a file below.'}),
+    field('file','Upload file (optional)',{required:false,type:'file',accept:'.pdf,.png,.jpg,.jpeg,.webp,.gif,.csv,.tsv,.txt,.json,.xlsx,.xls,.zip',
+      help:'PDF, image, dataset, Excel, or ZIP file up to 5 MB.'}),
     field('stance','How does this relate to your answer?',{choices:stances,value:'context'}),
     field('note','Research note (optional)',{required:false,type:'textarea',maxlength:5000,placeholder:'What did you learn from this source?'})
-  ],'Save evidence',async data=>{
-    if (!safeUrl(data.url)) throw new Error('Enter an HTTP or HTTPS link without a username or password.')
-    await post(ctx.base+'/evidence',data)
+  ],'Save evidence',async values=>{
+    const url=String(values.url||'').trim()
+    const file=typeof File!=='undefined'&&values.file instanceof File&&values.file.size>0?values.file:null
+    if (!url&&!file) throw new Error('Add a source URL or upload a file.')
+    if (url&&!safeUrl(url)) throw new Error('Enter an HTTP or HTTPS link without a username or password.')
+    if (file&&file.size>5*1024*1024) throw new Error('Files can be up to 5 MB.')
+    const payload={title:values.title,url,stance:values.stance,note:values.note||''}
+    if (file) payload.file={name:file.name,type:file.type||'',data:await fileToBase64(file)}
+    await post(ctx.base+'/evidence',payload)
     done('Evidence added.',ctx.to('evidence'))
   },{cancel:true}))
 }
@@ -924,7 +1151,7 @@ function releaseOptions(ctx) {
   const documents=ctx.documents.map(doc=>
     checkbox('documentIds',doc.id,[h('strong',{},doc.title),span('tiny','Revision '+doc.revision)]))
   const evidence=ctx.evidence.map(item=>
-    checkbox('evidenceIds',item.id,[h('strong',{},item.title),span('tiny',stances[item.stance]+' · '+(safeUrl(item.url)?.host||item.url))]))
+    checkbox('evidenceIds',item.id,[h('strong',{},item.title),span('tiny',stances[item.stance]+' · '+(safeUrl(item.url)?.host||item.fileName||'Uploaded file'))]))
   const confirm=checkbox('confirmPublic','yes','I have permission to publish the selected material and understand that anyone can read and copy it.',true)
   const check=confirm.querySelector('input')
   const urlCheck=checkbox('confirmSourceParams','yes','I reviewed the full URLs and chose to publish their parameters and fragments.')
@@ -1215,6 +1442,8 @@ async function route() {
     state.user=session.user
     state.setupRequired=session.setupRequired
     state.google=config.google===true
+    state.openSignup=config.openSignup===true
+    state.signupDomains=Array.isArray(config.signupDomains)?config.signupDomains:[]
     const [path,query]=location.hash.slice(1).split('?')
     const params=new URLSearchParams(query)
     const q=(params.get('q')||'').slice(0,180)
@@ -1224,7 +1453,7 @@ async function route() {
     let [view,id,tab,child]=path.split('/').filter(Boolean).map(decodeURIComponent)
     const defaultView=state.user?'desk':'library'
     if(!view) view=defaultView
-    if (!state.user && ['desk','projects','contributions'].includes(view)) {
+    if (!state.user && ['desk','projects','contributions','admin'].includes(view)) {
       state.next=location.hash
       view=state.setupRequired?'setup':'signin'
     }
@@ -1235,6 +1464,11 @@ async function route() {
     }
     nav(view==='projects'?'desk':view==='release'?'library':view)
     if (view==='reset') return resetPassword(params.get('token') || '')
+    if (['privacy','terms','retention'].includes(view)) return policyPage(view)
+    if (view==='admin') {
+      if (state.user?.role!=='admin') throw Object.assign(new Error('Only workspace admins can open the admin dashboard.'),{status:403})
+      return adminPage()
+    }
     if (['signin','register','setup'].includes(view)) return auth(view,returnTo)
     if (view==='contributions') return myContributions()
     if (view==='notifications') return notices()

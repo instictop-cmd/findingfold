@@ -11,10 +11,12 @@ Think of it as GitHub for researchers. Work stays private until the team publish
 ## Features
 
 - **Private projects:** start with a question, invite editors and viewers, and move through simple stages. A stage change never publishes your work.
-- **Notes and sources:** write notebook pages, add source links with notes, and attach them to the exact page version.
+- **Notes and sources:** write notebook pages, add source links with notes, upload PDFs, images, or datasets (up to 5 MB), and attach sources to the exact page version.
 - **Safe editing:** every save creates a new revision. Old saves are rejected instead of overwriting a teammate’s work.
 - **Public releases:** publish only what you choose. Releases can be cited or downloaded, and older versions stay online unless withdrawn.
 - **Reader feedback:** readers can send a private suggestion on a release. The owner accepts or declines with a reason, and the reader keeps a receipt.
+- **Admin and policies:** admins can open self-signup for allowed email domains, see every account, suspend or restore access, and edit the public Privacy, Terms, and Data retention pages.
+- **Theme switcher:** choose system, light, or dark mode from the header. The choice is saved in the browser.
 
 ---
 
