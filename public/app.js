@@ -709,15 +709,20 @@ function releaseRow(release) {
     p('tiny',meta)),
     span('row-date',date(release.publishedAt)),icon('upRight'))
 }
-function library(data,q) {
+function library(data,q,locked=false) {
   const cta=state.user?'#/desk':authHref()
+  const membersOnly=div('catalog',
+    div('section-head',div('head-copy',kicker('Members only'),heading(2,'Published releases'),
+      p('muted','Sign in with your college account to browse releases from this workspace.'))),
+    empty('lock','The library is private','Published editions and their citations are available to signed-in members of this workspace.',
+      link(authHref(),'btn primary',authText(),icon('right'))))
   setPage('Public library',
     div('hero',div('hero-copy',kicker(span('dot'),'Research workspace'),heading(1,'Ask a question.',h('br'),h('em',{},'Build an answer.')),
       p('lead','Collect sources, write together and publish the evidence behind your findings.'),
       div('actions',link(cta,'btn primary',state.user?'Go to my desk':authText(),icon('right')),
         !state.user&&!state.setupRequired&&link('#/register','text-link',state.openSignup?'Create an account':'Join with a code',icon('upRight')))),
       div('hero-plate',plate())),
-    catalog({type:'library',endpoint:'/api/snapshots',initial:data.snapshots,nextOffset:data.nextOffset,q}))
+    locked ? membersOnly : catalog({type:'library',endpoint:'/api/snapshots',initial:data.snapshots,nextOffset:data.nextOffset,q}))
 }
 function stagePill(stage) {
   return span('stage '+(Object.hasOwn(stages,stage)?stage:'question'),stages[stage] || stage)
@@ -1467,6 +1472,10 @@ async function route() {
       state.next=location.hash
       view=state.setupRequired?'setup':'signin'
     }
+    if (!state.user && state.libraryPrivate && view==='release') {
+      state.next=location.hash
+      view=state.setupRequired?'setup':'signin'
+    }
     if (['signin','register','setup'].includes(view)) {
       if (state.user) view='desk'
       else if (state.setupRequired) view='setup'
@@ -1484,6 +1493,10 @@ async function route() {
     if (view==='notifications') return notices()
     if (view==='library' || view==='desk') {
       const isDesk=view==='desk'
+      if (!isDesk && !state.user && state.libraryPrivate) {
+        if (active()) library(null,q,true)
+        return
+      }
       const data=await request((isDesk?'/api/projects':'/api/snapshots')+catalogQuery(q,isDesk?stage:''))
       if (active()) isDesk?desk(data,q,stage):library(data,q)
       return
