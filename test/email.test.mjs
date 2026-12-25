@@ -53,3 +53,19 @@ test('Without an API key nothing is sent or discarded', async () => {
   assert.deepEqual(result, { delivered: 0, pending: true });
   assert.equal(db.prepare('SELECT count(*) AS n FROM email_outbox').get().n, 1);
 });
+
+test('email html escapes quotes in body and subject', async()=>{
+  const db=database();
+  const body='See https://example.test/"onmouseover="alert(1)';
+  const subject='<img src=x onerror="alert(1)">';
+  queueEmail(db,{recipient:'student@college.edu',subject,body});
+  let html='';
+  await deliverEmail(db,{apiKey:'test-key',from:'x@example.org',fetchImpl:async(url,options)=>{
+    html=JSON.parse(options.body).html;
+    return new Response('{}',{status:200});
+  }});
+  assert.ok(!html.includes('href="https://example.test/"onmouseover='));
+  assert.match(html,/href="https:\/\/example\.test\/&quot;onmouseover=&quot;alert\(1\)"/);
+  assert.ok(!html.includes('<img'));
+  assert.match(html,/<h1[^>]*>&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;<\/h1>/);
+});

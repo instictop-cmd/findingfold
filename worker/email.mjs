@@ -25,13 +25,14 @@ export function queueEmail(db, { recipient, subject, body }) {
     VALUES (?,?,?,?,?)`).run(crypto.randomUUID(), recipient, subject, body, Date.now());
 }
 
+const escape=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 function render(message) {
-  const text = message.body
-    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const text=escape(message.body);
+  const subject=escape(message.subject);
   const url = text.match(/https?:\/\/[^\s<]+/)?.[0];
   const button = url ? `<p><a href="${url}" style="background:#211e2d;color:#fff;padding:11px 18px;border-radius:7px;text-decoration:none;display:inline-block">Open Findingfold</a></p>` : '';
   return `<!doctype html><html><body style="font-family:Georgia,serif;color:#211e2d;line-height:1.6;max-width:560px;margin:0 auto;padding:24px">
-    <h1 style="font-weight:400;font-size:22px">${message.subject}</h1>
+    <h1 style="font-weight:400;font-size:22px">${subject}</h1>
     <div style="white-space:pre-wrap">${text}</div>
     ${button}
     <p style="color:#645f6e;font-size:12px;margin-top:32px">Findingfold · research others can pick up, check, and build on</p>
