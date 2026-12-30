@@ -349,10 +349,17 @@ function projects(ctx) {
     const requested = ctx.url.searchParams.getAll('stage');
     const stage = requested[0] || '';
     if (requested.length > 1 || (stage && !stages.includes(stage))) ctx.fail(400, 'Invalid project stage.');
+    const releases = ctx.url.searchParams.getAll('releases');
+    if (releases.length > 1 || (releases.length && !['live', 'none'].includes(releases[0]))) {
+      ctx.fail(400, 'Invalid release filter.');
+    }
     const rows = db.prepare(projectSelect + `
       AND (?='' OR p.stage=?)
+      AND (?='' OR (?='live') = EXISTS (
+        SELECT 1 FROM snapshots WHERE project_id=p.id AND withdrawn_at IS NULL
+      ))
       AND instr(lower(p.title || char(10) || p.question || char(10) || p.description), lower(?)) > 0
-      ORDER BY p.updated_at DESC, p.id LIMIT 101 OFFSET ?`).all(user.id, stage, stage, q, offset);
+      ORDER BY p.updated_at DESC, p.id LIMIT 101 OFFSET ?`).all(user.id, stage, stage, releases[0] || '', releases[0] || '', q, offset);
     return page('projects', rows.map(projectDetails), offset);
   }
   if (method === 'POST') {
@@ -390,11 +397,14 @@ const snapshotFields = `id, title, summary, author, published_at AS publishedAt,
                          document_count AS documentCount, evidence_count AS evidenceCount`;
 
 function unpack({ content, ...metadata }) {
-  const { documents, evidence, nextCheck = '' } = JSON.parse(content);
+  // Older releases stored only the publisher's byline. Never infer credits from today's team.
+  const { documents, evidence, nextCheck = '', authors = [metadata.author],
+    contributors = [], publishedBy = metadata.author } = JSON.parse(content);
   const publicEvidence = evidence.map(item => item.fileName
     ? { ...item, fileUrl: '/api/snapshots/' + metadata.id + '/evidence/' + item.id + '/file' }
     : item);
-  return { ...metadata, documents: documents.map(doc => ({ ...doc, sourceIds: doc.sourceIds ?? [] })), evidence: publicEvidence, nextCheck };
+  return { ...metadata, authors, contributors, publishedBy,
+    documents: documents.map(doc => ({ ...doc, sourceIds: doc.sourceIds ?? [] })), evidence: publicEvidence, nextCheck };
 }
 
 function memberList(ctx) {
@@ -840,6 +850,17 @@ function release(ctx) {
   const documentIds = selection(ctx, 'documentIds');
   const evidenceIds = selection(ctx, 'evidenceIds');
   if (!documentIds.length && !evidenceIds.length) ctx.fail(400, 'Select a document or source to publish.');
+  const authorIds = input.authorIds === undefined ? [user.id] : selection(ctx, 'authorIds');
+  const contributorIds = selection(ctx, 'contributorIds');
+  if (!authorIds.length) ctx.fail(400, 'Choose at least one author.');
+  if (contributorIds.some(id => authorIds.includes(id))) ctx.fail(400, 'Choose one credit per member.');
+  const names = new Map(memberList(ctx).map(member => [member.id, member.name]));
+  const creditName = id => {
+    if (!names.has(id)) ctx.fail(400, 'Only current project members can be credited. Review the team again.');
+    return names.get(id);
+  };
+  const authors = authorIds.map(creditName), contributors = contributorIds.map(creditName);
+  const author = authors.join(', ');
   const archive = db.prepare(`SELECT count(*) AS count, COALESCE(sum(octet_length(content)),0) AS bytes
     FROM snapshots WHERE project_id=?`).get(projectId);
   withinRoomLimit(ctx, archive.count + 1, roomCaps.releases, `${roomCaps.releases} stored releases, including withdrawn editions`);
@@ -874,6 +895,7 @@ function release(ctx) {
     if (!row) ctx.fail(400, 'A selected document is not in this project.');
     if (!Object.hasOwn(expected,id)) ctx.fail(400, 'Supply the reviewed revision of each selected document.');
     if (revisionNumber(ctx, expected[id]) !== row.revision) conflict(ctx);
+    if (!row.body.trim()) ctx.fail(400, 'Add text to “' + row.title + '” or remove it from this release.', 'empty_document');
     const publishedRefs = withSources(row).sourceIds.map(sourceId => {
       if (!publicSourceIds.has(sourceId)) {
         ctx.fail(400, 'Explicitly select every source referenced by your selected documents.', 'missing_referenced_evidence');
@@ -884,7 +906,7 @@ function release(ctx) {
   });
   if (evidence.some(item => { if (!item.url) return false; const url = new URL(item.url); return url.search || url.hash; }) && input.confirmSourceParams !== true)
     ctx.fail(400, 'Review and confirm complete source URLs that include parameters or fragments.');
-  const content = JSON.stringify({ documents, evidence, nextCheck });
+  const content = JSON.stringify({ documents, evidence, nextCheck, authors, contributors, publishedBy: user.name });
   const size = textBytes(content);
   if (size > 2 * MiB)
     ctx.fail(413, 'A snapshot can contain up to 2 MiB. Select fewer items.');
@@ -893,14 +915,14 @@ function release(ctx) {
   db.prepare(`INSERT INTO snapshots
               (id,project_id,title,summary,author,published_at,document_count,evidence_count,content)
               VALUES (?,?,?,?,?,?,?,?,?)`)
-    .run(id, projectId, title, summary, user.name, publishedAt, documents.length, evidence.length, content);
+    .run(id, projectId, title, summary, author, publishedAt, documents.length, evidence.length, content);
   if (priorEditionId) db.prepare('INSERT INTO snapshot_lineage(edition_id,prior_id,change_note) VALUES (?,?,?)').run(id, priorEditionId, changeNote);
   const addFile = db.prepare('INSERT INTO snapshot_files(snapshot_id,evidence_id,source_evidence_id) VALUES (?,?,?)');
   for (const link of fileLinks) addFile.run(id, link.publicId, link.sourceId);
   const publicEvidence = evidence.map(item => item.fileName
     ? { ...item, fileUrl: '/api/snapshots/' + id + '/evidence/' + item.id + '/file' }
     : item);
-  return created({ snapshot: { id, title, summary, author: user.name, publishedAt,
+  return created({ snapshot: { id, title, summary, author, authors, contributors, publishedBy: user.name, publishedAt,
     documentCount: documents.length, evidenceCount: evidence.length, documents, evidence: publicEvidence, nextCheck,
     acceptingContributions: Boolean(nextCheck), ...editionLinks(db,id) } });
 }

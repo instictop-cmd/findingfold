@@ -529,6 +529,8 @@ test('Project search applies membership, text and stage filters before paging', 
   assert.deepEqual((await collaborator.get(filter)).projects.map(p => p.id), [privateToPeer.id]);
   assert.deepEqual((await collaborator.get(filter + '&offset=100')).projects, []);
   await owner.get('/projects?stage=unknown', 400);
+  await owner.get('/projects?releases=other', 400);
+  await owner.get('/projects?releases=live&releases=none', 400);
   await owner.get('/projects?offset=-1', 400);
 });
 
@@ -683,6 +685,9 @@ test('Public snapshots contain only reviewed selections, freeze content and can 
   assert.deepEqual((await reader.get('/snapshots')).snapshots, []);
   const { snapshot } = await owner.post(path + '/snapshots', publish, 201);
   const publicPath = '/snapshots/' + snapshot.id;
+  const live = await owner.get('/projects?releases=live&stage=question');
+  assert.equal(live.projects[0].snapshotCount, 1);
+  assert.deepEqual((await owner.get('/projects?releases=none')).projects, []);
   assert.equal((await reader.get(publicPath)).snapshot.nextCheck, 'Repeat observations with a second reviewer.');
   assert.equal((await reader.get('/snapshots?q=second%20reviewer')).snapshots[0].id, snapshot.id);
   const published = (await reader.get(publicPath)).snapshot;
@@ -708,6 +713,8 @@ test('Public snapshots contain only reviewed selections, freeze content and can 
   await reader.get(publicPath, 404);
   assert.deepEqual((await reader.get('/snapshots')).snapshots, []);
   assert.ok((await owner.get(path)).snapshots[0].withdrawnAt);
+  assert.deepEqual((await owner.get('/projects?releases=live')).projects, []);
+  assert.equal((await owner.get('/projects?releases=none')).projects[0].snapshotCount, 0);
 });
 
 test('A release cannot combine material from different rooms or publish an empty selection', async t => {
@@ -1181,4 +1188,67 @@ test('Notebook room byte limits use UTF-8 and reject excess before changing a re
   assert.deepEqual(exported.revisions.map(r => [r.revision, r.body]), [[1, page.body]]);
   const { document: revised } = await owner.patch(base, { baseRevision: 1, body: 'é'.repeat(4) });
   assert.equal(revised.revision, 2);
+});
+
+test('Release credits freeze ordered author and contributor names without exposing member identifiers', async t => {
+  const { owner, path, invite, client } = await workspace(t);
+  const { user } = await invite('editor');
+  const { user: reviewer } = await invite('viewer', { ...peer, name: 'J Lee', email: 'reviewer@example.test' });
+  const { members } = await owner.get(path);
+  const publisher = members.find(member => member.role === 'owner');
+  const { document } = await owner.post(path + '/documents', { title: 'Method', body: 'Record the temperature.' }, 201);
+  const release = { title: 'Results', confirmPublic: true, documentIds: [document.id],
+    documentRevisions: { [document.id]: 1 }, authorIds: [user.id, publisher.id], contributorIds: [reviewer.id] };
+  const endpoint = path + '/snapshots';
+  for (const authorIds of [[], [user.id, user.id], [randomUUID()], [reviewer.id]]) {
+    await owner.post(endpoint, { ...release, authorIds }, 400);
+  }
+  const { snapshot } = await owner.post(endpoint, release, 201);
+  assert.deepEqual(snapshot.authors, [peer.name, admin.name]);
+  assert.equal(snapshot.author, [peer.name, admin.name].join(', '));
+  assert.deepEqual(snapshot.contributors, [reviewer.name]);
+  assert.equal(snapshot.publishedBy, admin.name);
+  for (const member of members) {
+    assert.ok(!JSON.stringify(snapshot).includes(member.id));
+    assert.ok(!JSON.stringify(snapshot).includes(member.email));
+  }
+  await owner.del(path + '/members/' + user.id);
+  await owner.post(endpoint, release, 400);
+  const reader = client();
+  assert.deepEqual((await reader.get('/snapshots/' + snapshot.id)).snapshot, snapshot);
+  assert.equal((await reader.get('/snapshots?q=Kim')).snapshots[0].author, snapshot.author);
+  const { snapshot: next } = await owner.post(endpoint, { ...release, authorIds: [reviewer.id], contributorIds: [] }, 201);
+  assert.deepEqual(next.authors, [reviewer.name]);
+  assert.equal(next.publishedBy, admin.name);
+  assert.deepEqual((await reader.get('/snapshots/' + snapshot.id)).snapshot, snapshot);
+});
+
+test('Blank drafts remain editable but cannot be published even with a summary', async t => {
+  const { owner, path } = await workspace(t);
+  for (const body of ['', '  \t\n ']) {
+    const { document } = await owner.post(path + '/documents', { title: 'Untitled draft', body }, 201);
+    const result = await owner.post(path + '/snapshots', {
+      title: 'Empty release', summary: 'An abstract', confirmPublic: true,
+      documentIds: [document.id], documentRevisions: { [document.id]: 1 },
+    }, 400);
+    assert.equal(result.code, 'empty_document');
+  }
+  assert.deepEqual((await owner.get(path)).snapshots, []);
+});
+
+test('A historical release without credit metadata retains its original single-author citation', async t => {
+  const { project, dir, client } = await workspace(t);
+  const id = randomUUID();
+  const db = new DatabaseSync(join(dir, 'lab.sqlite'));
+  try {
+    const content = JSON.stringify({ documents: [{ title: 'Method', body: 'First observation.' }], evidence: [] });
+    db.prepare(`INSERT INTO snapshots
+        (id,project_id,title,summary,author,published_at,document_count,evidence_count,content)
+        VALUES (?,?,?, '',?,?,1,0,?)`)
+      .run(id, project.id, 'Historical release', 'Lee, Kim', new Date().toISOString(), content);
+  } finally { db.close(); }
+  const { snapshot } = await client().get('/snapshots/' + id);
+  assert.deepEqual(snapshot.authors, ['Lee, Kim']);
+  assert.equal(snapshot.publishedBy, 'Lee, Kim');
+  assert.deepEqual(snapshot.contributors, []);
 });
