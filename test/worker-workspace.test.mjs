@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtemp, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -19,7 +20,8 @@ test('The Worker runs the full research workflow on Durable Object SQLite', asyn
   // wrangler.toml sets APP_ORIGIN, so mutations must claim that origin.
   const appOrigin = 'https://findingfold.instictop.workers.dev';
   const child = spawn(process.execPath, [wrangler, 'dev', '--local', '--ip', '127.0.0.1', '--port', '0',
-    '--persist-to', persist, '--var', 'SETUP_KEY:' + setupKey],
+    '--persist-to', persist, '--var', 'SETUP_KEY:' + setupKey,
+    '--var', 'RESEND_API_KEY:local-test-only', '--var', 'MAIL_FROM:test@example.test'],
   { cwd: root, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   let output = '';
   t.after(async () => {
@@ -113,6 +115,7 @@ test('The Worker runs the full research workflow on Durable Object SQLite', asyn
 
   // Password reset: request does not reveal whether an account exists, the
   // emailed token works once, and old sessions are revoked.
+  assert.equal((await owner('GET', '/auth/config')).emailRecovery, true);
   await fetch(origin + '/api/auth/password-reset/request', {
     method: 'POST', headers: { origin: appOrigin, 'content-type': 'application/json' },
     body: JSON.stringify({ email: 'missing@example.test' }),
@@ -120,7 +123,18 @@ test('The Worker runs the full research workflow on Durable Object SQLite', asyn
   await owner('POST', '/auth/password-reset/request', { email: admin.email });
   const replacement = randomUUID();
   await owner('POST', '/auth/password-reset/confirm', { token: 'not-a-real-token', password: replacement }, 400);
-  await owner('POST', '/auth/login', admin);
+  // Read only the disposable local Worker's outbox. Never send a real email.
+  const file = (await readdir(persist, { recursive: true })).find(name => name.endsWith('.sqlite') && name.includes('Workspace'));
+  assert.ok(file, 'Local workspace storage was not found');
+  const db = new DatabaseSync(join(persist, file), { readOnly: true });
+  const messages = db.prepare("SELECT body FROM email_outbox WHERE subject='Reset your Findingfold password'").all();
+  db.close();
+  assert.equal(messages.length, 1);
+  const reset = { token: messages[0].body.match(/reset\?token=([a-f0-9]+)/)[1], password: replacement };
+  await owner('POST', '/auth/password-reset/confirm', reset);
+  assert.equal((await owner('GET', '/session')).user, null);
+  await owner('POST', '/auth/password-reset/confirm', reset, 400);
+  await owner('POST', '/auth/login', { ...admin, password: replacement });
   assert.equal((await owner('GET', '/session')).user.email, admin.email);
 
   await owner('DELETE', path + '/snapshots/' + snapshot.id, {});
@@ -130,6 +144,7 @@ test('The Worker runs the full research workflow on Durable Object SQLite', asyn
 
   // A second Worker instance against the same persisted storage keeps the data.
   const fresh = client();
-  await fresh('POST', '/auth/login', admin);
+  await fresh('POST', '/auth/login', admin, 401);
+  await fresh('POST', '/auth/login', { ...admin, password: replacement });
   assert.equal((await fresh('GET', path)).documents[0].revision, 2);
 });

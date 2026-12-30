@@ -60,7 +60,8 @@ Verify your sending domain with Resend and add its SPF, DKIM and DMARC records i
 ## Notifications and password reset
 
 - Signed-in members get in-app notices for new private contributions (to project owners) and decisions (to contributors), at `#/notifications`, plus the same events by email when `RESEND_API_KEY` is set.
-- `POST /api/auth/password-reset/request` always answers `{ok:true}`, so it does not reveal whether an account exists. A real account gets a single-use, 30-minute link by email; confirming it revokes that account's sessions. The administrator can still reset a password with the operator script on a self-hosted install.
+- **Forgot password?** offers email recovery when `APP_ORIGIN`, `MAIL_FROM` and `RESEND_API_KEY` are set. Otherwise it directs users to the workspace administrator. Verify delivery with a test mailbox after configuring the sender.
+- For a valid email, the configured request endpoint returns the same response whether or not an account exists. Reset links expire after 30 minutes. Successful confirmation invalidates all outstanding links and sessions for that account. The self-hosted Node server uses the operator reset script.
 
 ## Local development and tests
 

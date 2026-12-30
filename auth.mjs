@@ -139,7 +139,26 @@ export async function resetPassword(db, email, password) {
   });
 }
 
-export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) {
+// Worker email recovery uses the same password rules and configured key derivation as login.
+export async function changePasswordWithToken(db, key, password, fail) {
+  validPassword(password, fail);
+  const lookup = db.prepare('SELECT user_id FROM password_resets WHERE digest=? AND used_at IS NULL AND expires_at>?');
+  const invalid = () => fail(400, 'This reset link is invalid or has expired.', 'invalid_reset');
+  if (!lookup.get(key, Date.now())) invalid();
+  const salt = randomSalt();
+  const hash = await hashPassword(password, salt, fail);
+  atomic(db, () => {
+    // Recheck after async hashing so concurrent requests cannot consume a link twice.
+    const row = lookup.get(key, Date.now());
+    if (!row) invalid();
+    db.prepare('UPDATE users SET salt=?, password_hash=? WHERE id=?').run(salt, hash, row.user_id);
+    db.prepare('DELETE FROM password_resets WHERE user_id=?').run(row.user_id);
+    db.prepare('DELETE FROM sessions WHERE user_id=?').run(row.user_id);
+  });
+  return { ok: true };
+}
+
+export function initAuth(db, { secure, setupKey, limit, google, emailRecovery = false, onInvitation }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
@@ -233,7 +252,7 @@ export function initAuth(db, { secure, setupKey, limit, google, onInvitation }) 
     if (path === '/api/auth/config') {
       if (req.method !== 'GET') fail(405, 'Use GET.', 'method_not_allowed');
       const signup = signupSettings(db);
-      return answer({ google: Boolean(google), setupRequired: needsSetup(),
+      return answer({ ...(emailRecovery && { emailRecovery }), google: Boolean(google), setupRequired: needsSetup(),
         openSignup: signup.openSignup, googleSignup: signup.googleSignup,
         libraryPrivate: signup.libraryPrivate, signupDomains: signup.signupDomains });
     }

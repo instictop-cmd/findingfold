@@ -3,6 +3,7 @@
 // research.mjs keeps the same serialized, transactional guarantees it has on
 // the Node server.
 import { DurableObject } from 'cloudflare:workers';
+import { requestPasswordReset, confirmPasswordReset } from './recovery.mjs';
 import { initAuth } from '../auth.mjs';
 import { initResearch, handleResearch } from '../research.mjs';
 import { configureWorkerCrypto } from './crypto.mjs';
@@ -40,14 +41,16 @@ export class Workspace extends DurableObject {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS password_reset_expiry ON password_resets(expires_at);`);
       const setupKey = env.SETUP_KEY || '';
+      this.emailRecovery = Boolean(env.APP_ORIGIN && env.RESEND_API_KEY && env.MAIL_FROM);
       this.auth = initAuth(this.db, {
+        emailRecovery: this.emailRecovery,
         secure: !!env.APP_ORIGIN?.startsWith('https:'), setupKey, limit: () => {},
         onInvitation: (email, secret, inviter) => {
           const origin = env.APP_ORIGIN || '';
           queueEmail(this.db, {
             recipient: email,
             subject: 'You are invited to Findingfold',
-            body: `${inviter.name} invited you to the college research workspace.\n\nJoin with your college Google account at ${origin}/#/register\n\nInvitation code: ${secret}\n\nThe code expires in 48 hours.`,
+            body: `${inviter.name} invited you to the college research workspace.\n\nSign in at ${origin}/#/signin or use your invitation at ${origin}/#/register\n\nInvitation code: ${secret}\n\nThe code expires in 48 hours.`,
           });
         },
         google: createGoogleAuth({
@@ -72,58 +75,6 @@ export class Workspace extends DurableObject {
       apiKey: this.env.RESEND_API_KEY,
       from: this.env.MAIL_FROM || 'Findingfold <no-reply@example.org>',
     });
-  }
-
-  async requestPasswordReset(input) {
-    const email = String(input.email ?? '').trim().toLowerCase();
-    if (!email || email.length > 254 || !email.includes('@')) fail(400, 'Enter your account email.', 'invalid_email');
-    const account = this.db.prepare('SELECT id FROM users WHERE email=?').get(email);
-    // Always answer the same way so this endpoint does not reveal accounts.
-    if (account) {
-      const secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))
-        .then(bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join(''));
-      this.db.transactionSync(() => {
-        this.db.prepare('DELETE FROM password_resets WHERE expires_at<=?').run(Date.now());
-        this.db.prepare('INSERT INTO password_resets(digest,user_id,expires_at) VALUES(?,?,?)')
-          .run(digest, account.id, Date.now() + 30 * 60_000);
-        queueEmail(this.db, {
-          recipient: email,
-          subject: 'Reset your Findingfold password',
-          body: `A password reset was requested for your account.\n\nOpen this link within 30 minutes:\n${this.env.APP_ORIGIN || ''}/#/reset?token=${secret}\n\nIf you did not ask for this, ignore this message.`,
-        });
-      });
-    }
-    return { ok: true };
-  }
-
-  async confirmPasswordReset(input) {
-    const token = typeof input.token === 'string' ? input.token : '';
-    const password = typeof input.password === 'string' ? input.password : '';
-    const length = [...password].length;
-    if (!token || length < 12 || length > 128 || !password.trim() || /[\0\r\n]/.test(password)) {
-      fail(400, 'Choose a password of 12 to 128 characters.', 'invalid_password');
-    }
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
-      .then(bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join(''));
-    const row = this.db.prepare('SELECT user_id FROM password_resets WHERE digest=? AND used_at IS NULL AND expires_at>?')
-      .get(digest, Date.now());
-    if (!row) fail(400, 'This reset link is invalid or has expired.', 'invalid_reset');
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const hash = await this.derivePassword(password, salt);
-    this.db.transactionSync(() => {
-      const changed = this.db.prepare('UPDATE users SET salt=?, password_hash=? WHERE id=?').run(salt, hash, row.user_id);
-      if (changed.changes !== 1) fail(400, 'This reset link is no longer usable.', 'invalid_reset');
-      this.db.prepare('UPDATE password_resets SET used_at=? WHERE digest=?').run(Date.now(), digest);
-      this.db.prepare('DELETE FROM sessions WHERE user_id=?').run(row.user_id);
-    });
-    return { ok: true };
-  }
-
-  async derivePassword(password, salt) {
-    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 100_000 }, key, 256);
-    return new Uint8Array(bits);
   }
 
   async fetch(request) {
@@ -182,12 +133,13 @@ export class Workspace extends DurableObject {
       });
       const ctx = { db, req: request, res, url, user, json, body: async () => input, fail: failWith, notify: notifyEvent };
       if (url.pathname === '/api/auth/password-reset/request' && request.method === 'POST') {
-        const reset = await this.requestPasswordReset(input);
+        if (!this.emailRecovery) fail(503, 'Email recovery is unavailable. Contact your workspace administrator.');
+        const reset = await requestPasswordReset(db, origin.origin, input);
         json(reset);
         return response;
       }
       if (url.pathname === '/api/auth/password-reset/confirm' && request.method === 'POST') {
-        const confirmed = await this.confirmPasswordReset(input);
+        const confirmed = await confirmPasswordReset(db, input);
         json(confirmed);
         return response;
       }
