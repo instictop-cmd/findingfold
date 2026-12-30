@@ -1,6 +1,6 @@
 # Findingfold V2 prototype review
 
-Three clickable treatments of the same synthetic flow. The question is whether a reader can identify a source edition and choose the right next action.
+Shubham selected B with a black and white palette for V2. Three clickable treatments of the same synthetic flow. The question is whether a reader can identify a source edition and choose the right next action.
 
 Open the [local prototype](http://127.0.0.1:4173/v2-prototype/?variant=b). If the local server has stopped, run this command from the repository root.
 

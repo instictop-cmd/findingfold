@@ -1252,3 +1252,37 @@ test('A historical release without credit metadata retains its original single-a
   assert.equal(snapshot.publishedBy, 'Lee, Kim');
   assert.deepEqual(snapshot.contributors, []);
 });
+
+test('A private follow-up links visible editions without disclosing either workspace', async t => {
+  const {owner, path, invite, client} = await workspace(t);
+  const {collaborator: student} = await invite();
+  const guest = client();
+  const doc = (await owner.post(path + '/documents', {title:'Protocol', body:'Compare two paths.'}, 201)).document;
+  const source = (await owner.post(path + '/snapshots', {
+    title:'Source edition', documentIds:[doc.id], documentRevisions:{[doc.id]:1},
+    nextCheck:'Repeat at noon.', confirmPublic:true,
+  }, 201)).snapshot;
+  const input = {title:'Private repetition', question:'What happens at noon?', sourceEditionId:source.id};
+  const {project} = await student.post('/projects', input, 201);
+  assert.equal(project.buildsOn.id, source.id);
+  const child = '/projects/' + project.id;
+  await owner.get(child, 404);
+  await student.get(path, 404);
+  const publication = '/snapshots/' + source.id;
+  const before = (await guest.get(publication)).snapshot;
+  assert.equal(before.followUpStudies, undefined);
+  const note = (await student.post(child + '/documents', {title:'Run', body:'Measured at noon.'}, 201)).document;
+  const follow = (await student.post(child + '/snapshots', {
+    title:'Noon results',documentIds:[note.id],documentRevisions:{[note.id]:1},confirmPublic:true,
+  }, 201)).snapshot;
+  assert.equal(follow.buildsOn.id,source.id);
+  const linked = (await guest.get(publication)).snapshot;
+  assert.equal(linked.followUpStudies[0].id,follow.id);
+  assert.equal(linked.author,before.author);
+  assert.ok(!JSON.stringify(linked).includes(project.title));
+  await owner.del(path+'/snapshots/'+source.id,200);
+  await student.post('/projects',input,409);
+  const visible = (await guest.get('/snapshots/'+follow.id)).snapshot;
+  assert.equal(visible.buildsOn,null);
+  assert.ok(!JSON.stringify(visible).includes(source.title));
+});

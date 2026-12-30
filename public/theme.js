@@ -20,7 +20,7 @@
     root.dataset.theme = value;
     root.dataset.themePreference = mode;
     root.style.colorScheme = value;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', value === 'dark' ? '#13111a' : '#faf9f4');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', value === 'dark' ? '#101010' : '#ffffff');
     return { preference: mode, resolved: value };
   }
   function set(mode) {

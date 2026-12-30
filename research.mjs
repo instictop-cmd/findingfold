@@ -143,6 +143,11 @@ export function initResearch(db) {
       content TEXT NOT NULL CHECK (json_valid(content)),
       withdrawn_at TEXT
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS project_origins (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id),
+      source_id TEXT NOT NULL REFERENCES snapshots(id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS project_origins_source ON project_origins(source_id);
     CREATE TABLE IF NOT EXISTS snapshot_lineage (
       edition_id TEXT PRIMARY KEY REFERENCES snapshots(id),
       prior_id TEXT NOT NULL REFERENCES snapshots(id),
@@ -336,10 +341,20 @@ function projectDetails({ pendingProposalCount, ...project }) {
   return project;
 }
 
+// A follow-up project points at a fixed release. Resolve the reference at read
+// time so withdrawing either publication immediately hides its metadata.
+function projectOrigin(db, projectId) {
+  const origin = db.prepare(`SELECT s.id, s.title, s.author, s.published_at AS publishedAt
+    FROM project_origins o LEFT JOIN snapshots s ON s.id=o.source_id AND s.withdrawn_at IS NULL
+    WHERE o.project_id=?`).get(projectId);
+  if (!origin) return {};
+  return { buildsOn: origin.id ? origin : null };
+}
+
 function readProject(ctx) {
   const project = ctx.db.prepare(projectSelect + ' AND p.id=?').get(ctx.user.id, ctx.projectId);
   if (!project) ctx.fail(404, 'Project not found.');
-  return projectDetails(project);
+  return { ...projectDetails(project), ...projectOrigin(ctx.db, project.id) };
 }
 
 function projects(ctx) {
@@ -363,6 +378,13 @@ function projects(ctx) {
     return page('projects', rows.map(projectDetails), offset);
   }
   if (method === 'POST') {
+    const sourceId = field(ctx, 'sourceEditionId', 128, { optional: true });
+    if (sourceId) {
+      const source = db.prepare(`SELECT id FROM snapshots s WHERE id=? AND withdrawn_at IS NULL
+        AND COALESCE(json_extract(content,'$.nextCheck'),'')!=''
+        AND NOT EXISTS (SELECT 1 FROM project_archives WHERE project_id=s.project_id)`).get(sourceId);
+      if (!source) ctx.fail(409, 'This edition is no longer open for follow-ups.');
+    }
     const title = field(ctx, 'title', 180);
     const question = field(ctx, 'question', 1000);
     const description = field(ctx, 'description', 5000, { optional: true });
@@ -370,6 +392,7 @@ function projects(ctx) {
     db.prepare(`INSERT INTO projects (id,title,question,description,created_at,updated_at)
                 VALUES (?,?,?,?,?,?)`).run(id, title, question, description, at, at);
     db.prepare("INSERT INTO project_members (project_id,user_id,role) VALUES (?,?,'owner')").run(id, user.id);
+    if (sourceId) db.prepare('INSERT INTO project_origins(project_id,source_id) VALUES (?,?)').run(id, sourceId);
     return created({ project: readProject({ ...ctx, projectId: id }) });
   }
 }
@@ -1044,7 +1067,12 @@ function editionLinks(db, id) {
     ORDER BY ${order} LIMIT ${goal}`).all(...(backward ? [id,id] : [id]))
       .map(row => ({ ...row, bridged: Boolean(row.bridged) }));
   }
-  return { priorEdition: connected(true)[0] ?? null, followUpEditions: connected(false) };
+  const projectId = db.prepare('SELECT project_id FROM snapshots WHERE id=?').get(id).project_id;
+  const studies = db.prepare(`SELECT s.id,s.title,s.author,s.published_at AS publishedAt
+    FROM project_origins o JOIN snapshots s ON s.project_id=o.project_id
+    WHERE o.source_id=? AND s.withdrawn_at IS NULL ORDER BY s.published_at DESC,s.id LIMIT 25`).all(id);
+  return { priorEdition: connected(true)[0] ?? null, followUpEditions: connected(false),
+    ...projectOrigin(db, projectId), ...(studies.length ? { followUpStudies: studies } : {}) };
 }
 
 function browse(ctx) {

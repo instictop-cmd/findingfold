@@ -1,10 +1,10 @@
 # Findingfold V2 plan
 
-**Proposal for review · `findingfold-v2` · baseline `d968424`**
+**Selected layout B · `findingfold-v2` · baseline `d968424`**
 
 Findingfold V2 helps a student at SRM AP pick up a question from an earlier team, run the next check, and publish a result readers can trace to the exact edition that started it.
 
-Start with one faculty-led cohort and the research continuity workflow. The current branch already has a searchable Open questions view, fixed releases, private contributions, and edition history inside a project. The missing relationship is between an original release and a follow-up by a different team. See the [evidence and experiment](research/v2-research-continuity.md) and [proposed success measures](GOALS.md).
+Start with one faculty-led cohort and the research continuity workflow. The current branch already has a searchable Open questions view, fixed releases, private contributions, and edition history inside a project. The working app links an original release to follow-ups by other teams. See the [evidence and experiment](research/v2-research-continuity.md) and [proposed success measures](GOALS.md).
 
 ## First release
 
@@ -31,7 +31,7 @@ In priority order. These are draft decision rules for Shubham to review before t
 
 - **Product.** A campus workspace for students and faculty to verify and continue earlier research.
 - **Character.** Studious, readable, understated.
-- **World.** Printed campus field reports with paper, ink and restrained violet.
+- **World.** Black and white campus field reports. Use type, spacing and thin rules to separate the evidence from the actions.
 - **Moments.** A release shows the evidence behind a claim. Its follow-up shows the exact edition and the next check.
 - **Signature.** A thin rule connects the source citation and follow-up in the release margin, with text labels that work on their own.
 
@@ -47,7 +47,7 @@ Use the same synthetic releases, copy, actions and tasks at 390px and 1440px. Pr
 | B. Release with a margin | Full reading page with a margin for the next check, source and action. On phones the same information appears inline. | Whether the reader can act with the evidence in view |
 | C. Edition history | Release opens on a short sequence of related editions with each entry expandable | Whether putting continuity first clarifies the source and follow-up |
 
-Open the [working prototypes and review instructions](V2-prototype-review.md). Use **B** as the starting design. Compare against the current list and the other two treatments using the proposed task in [the experiment](research/v2-research-continuity.md). Keep the clearest treatment if participants can find the task and explain who sees the result.
+Open the [working prototypes and review instructions](V2-prototype-review.md). Shubham selected **B** for the working app. Compare against the current list and the other two treatments using the proposed task in [the experiment](research/v2-research-continuity.md). Keep the clearest treatment if participants can find the task and explain who sees the result.
 
 ## Implementation order
 

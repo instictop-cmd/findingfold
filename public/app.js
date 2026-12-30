@@ -75,12 +75,12 @@ function icon(name) {
 function mark() {
   return s('svg',{class:'mark',viewBox:'0 0 42 42','aria-hidden':'true',fill:'none'},
     s('path',{d:'M1 7 18 2v33L1 40Z',fill:'currentColor'}),
-    s('path',{d:'M24 7 41 2v33l-17 5Z',fill:'#8561df'}),
-    s('path',{d:'M8 11 21 7v28L8 39zM31 4 18 8v27l13-4z',stroke:'#faf9f4','stroke-width':'1.5'}))
+    s('path',{d:'M24 7 41 2v33l-17 5Z',fill:'#555555'}),
+    s('path',{d:'M8 11 21 7v28L8 39zM31 4 18 8v27l13-4z',stroke:'#ffffff','stroke-width':'1.5'}))
 }
 // A ruled surface drawn in the browser, with registration marks like an engraved plate.
 function plate(small=false) {
-  const group = s('g',{transform:'translate(230 160) rotate(-24)',fill:'none',stroke:'#231c3e','stroke-width':1.12})
+  const group = s('g',{transform:'translate(230 160) rotate(-24)',fill:'none',stroke:'#111111','stroke-width':1.12})
   for (let i=0; i<60; i++) {
     const t = i*Math.PI/30
     const x = 110*Math.cos(t), y = 59*Math.sin(t)
@@ -88,23 +88,23 @@ function plate(small=false) {
     group.append(s('ellipse',{cx:x,cy:y,rx:42+14*Math.cos(2*t),ry:68+12*Math.sin(2*t),transform:'rotate('+angle+' '+x+' '+y+')'}))
   }
   return s('svg',{class:'plate'+(small?' small':''),viewBox:'0 0 460 320',fill:'none','aria-hidden':'true'},
-    s('g',{stroke:'#77669b','stroke-width':.8},
+    s('g',{stroke:'#6d6d6d','stroke-width':.8},
       s('path',{d:'M16 30h16m-8-8v16M428 290h16m-8-8v16M16 290h16m-8-8v16M428 30h16m-8-8v16'}),
       s('path',{d:'M20 160H440M230 12v296M35 259 421 61','stroke-dasharray':'2 5'})),
-    s('circle',{class:'mint-sun',cx:127,cy:103,r:63,fill:'#a6eccd'}),
+    s('circle',{class:'mint-sun',cx:127,cy:103,r:63,fill:'#d0d0d0'}),
     group,
-    s('circle',{cx:375,cy:208,r:15,fill:'#ff996e',stroke:'#231c3e','stroke-width':1.5}),
-    s('circle',{cx:231,cy:161,r:6,fill:'#231c3e'}))
+    s('circle',{cx:375,cy:208,r:15,fill:'#ffffff',stroke:'#111111','stroke-width':1.5}),
+    s('circle',{cx:231,cy:161,r:6,fill:'#111111'}))
 }
 function spine(text) {
   const v = Array.from(String(text)).reduce((total,c)=>total+c.codePointAt(0),0)
-  const g = s('g',{stroke:'#26203e','stroke-width':'0.8',fill:'none'})
+  const g = s('g',{stroke:'#232323','stroke-width':'0.8',fill:'none'})
   for (let i=0; i<14; i++) {
     g.append(s('ellipse',{cx:31,cy:34,rx:16,ry:6+i*.5,transform:'rotate('+((i*(13+v%9)))+' 31 34)'}))
   }
   return s('svg',{class:'spine',viewBox:'0 0 56 68','aria-hidden':'true'},
-    s('rect',{width:56,height:68,rx:3,fill:['#dcd4fa','#c6e9d9','#f8d0bb','#f3e3ab'][v%4]}),
-    s('path',{d:'M6 0v68',stroke:'#191723','stroke-opacity':.38}),g)
+    s('rect',{width:56,height:68,rx:3,fill:['#d8d8d8','#e0e0e0','#d7d7d7','#e2e2e2'][v%4]}),
+    s('path',{d:'M6 0v68',stroke:'#181818','stroke-opacity':.38}),g)
 }
 function empty(iconName,title,text,action) {
   return div('empty',span('empty-icon',icon(iconName)),div('empty-copy',heading(3,title),p('muted',text)),action)
@@ -765,7 +765,7 @@ function library(data,q,locked=false,open=false) {
   if (!state.user) {
     const google=state.google&&!state.setupRequired
     content.push(div('hero',div('hero-copy',kicker(span('dot'),libraryLabel()),
-      heading(1,'Ask a question.',h('br'),h('em',{},'Build an answer.')),
+      heading(1,'Explore campus research'),
       p('lead','A shared research workspace for students and faculty. Collect sources, write together and publish your findings.'),
       div('actions',google?collegeSignIn():link(authHref(),'btn primary',authText(),icon('right')),
         google?link('#/signin','text-link','Other sign-in options',icon('right')):
@@ -782,11 +782,22 @@ function desk(data,q,stage) {
   setPage('My projects',div('desk-head',heading(1,'My projects'),btn('New project',()=>projectEditor(),'btn primary','plus')),
     catalog({type:'desk',endpoint:'/api/projects',initial:data.projects,nextOffset:data.nextOffset,q,stage}))
 }
-function projectEditor(project) {
+function sourceReference(source) {
+  if (source===undefined) return null
+  if (source===null) return p('muted','Source edition unavailable')
+  return div('source-reference',kicker('Builds on'),
+    link(routeRelease(source.id),'text-link',source.title,icon('right')),
+    p('tiny',source.author,' · ',date(source.publishedAt)))
+}
+function projectEditor(project,source) {
   const editing=!!project
-  popup(editing?'Edit project':'New project',form([
+  const suggestion=source?.nextCheck
+  const needsShortening=suggestion?.length>1000
+  popup(editing?'Edit project':source?'Start a follow-up':'New project',form([
+    sourceReference(source),
+    needsShortening&&p('prose',suggestion),
     field('title','Project title',{maxlength:180,value:project?.title}),
-    field('question','Research question',{type:'textarea',rows:3,maxlength:1000,value:project?.question,placeholder:'What are you trying to find out?'}),
+    field('question','Research question',{type:'textarea',rows:3,maxlength:1000,value:project?.question??(needsShortening?'':suggestion),help:source&&'Use the suggested check to write your question in up to 1,000 characters.',placeholder:'What are you trying to find out?'}),
     field('description','Description (optional)',{required:false,type:'textarea',maxlength:5000,value:project?.description}),
     editing&&field('stage','Stage',{choices:stages,value:project.stage,help:'Changing the stage never publishes your work.'}),
     !editing&&p('hint',icon('lock'),' Only members you add will see this project.')
@@ -795,7 +806,7 @@ function projectEditor(project) {
       await patch(apiProject(project.id),data)
       done('Project updated.')
     } else {
-      const res=await post('/api/projects',data)
+      const res=await post('/api/projects',{...data,sourceEditionId:source?.id})
       done('Project created.',routeProject(res.project.id))
     }
   },{cancel:true}))
@@ -877,6 +888,7 @@ function overview(ctx) {
   }
   showOpenTasks()
   return div('overview',
+    sourceReference(project.buildsOn),
     div('question-card',div('question-inner',kicker('Research question'),heading(2,project.question),
       project.description&&p('prose',project.description),
       div('actions',write && btn('New document',()=>documentEditor(ctx),'btn primary small-btn','plus'),
@@ -1301,6 +1313,8 @@ function releaseOptions(ctx) {
   urlWarning.hidden=true
   const elements=[
     p('muted','Publish a fixed edition. Only selected work, credited names and the publisher’s name are shared.'),
+    sourceReference(ctx.project.buildsOn),
+    ctx.project.buildsOn&&p('hint','Publishing links this release from the source edition. Your workspace stays private.'),
     field('title','Release title',{maxlength:180}),
     field('summary','Release summary (optional)',{required:false,type:'textarea',rows:3,maxlength:3000}),
     field('nextCheck','What to check next (optional)',{required:false,type:'textarea',rows:3,maxlength:1200,
@@ -1528,8 +1542,8 @@ function contribute(item) {
     refresh()
   },{cancel:true}))
   const render=(items,refresh)=>items.length?items.map(item=>proposalCard(item,'submitter')):paused?pausedNotice():div('contribute',
-    p('muted','Have an observation or source to add? Your response goes to the project owner, not the library.'),
-    btn('Contribute privately',()=>submit(refresh),'btn small-btn','chat'))
+    btn('Contribute privately',()=>submit(refresh),'btn small-btn','chat'),
+    p('hint','Send an observation to the project owner.'))
   return h('div',{class:'release-contributions'},proposalPane(path,render,'Private contributions are unavailable right now.'))
 }
 function emergencyWithdraw(item) {
@@ -1549,7 +1563,7 @@ function publicRelease(item) {
   const url=location.origin+'/'+routeRelease(item.id)
   const citation=citationText(item.author,item.title,item.publishedAt,url)
   const content=div('public-content')
-  const index=h('nav',{class:'contents','aria-label':'Release sections'},kicker('In this release'))
+  const index=h('nav',{class:'contents','aria-label':'Release sections'})
   function part(title,id,body) {
     const target=h('section',{class:'release-part',id,tabindex:'-1'},body)
     index.append(btn(title,()=>{target.focus({preventScroll:true});target.scrollIntoView({block:'start'})},'contents-item'))
@@ -1562,7 +1576,18 @@ function publicRelease(item) {
     heading(2,'Edition history'),div('edition-list',
       item.priorEdition&&editionCard(item.priorEdition,'Earlier edition'),
       (item.followUpEditions||[]).map(edition=>editionCard(edition,'Newer edition')))])
-  if (item.nextCheck) part('Next check','next-check',[kicker('An open invitation to verify'),heading(2,'What to check next'),p('prose',item.nextCheck),contribute(item)])
+  const margin=h('aside',{class:'reading-margin'})
+  if (item.nextCheck) {
+    const canStart=state.user&&item.acceptingContributions
+    margin.append(h('section',{id:'next-check'},heading(2,'What to check next'),p('prose',item.nextCheck),
+      canStart&&div('start-study',btn('Start a follow-up',()=>projectEditor(null,item),'btn primary','plus'),
+        p('hint','Create your own private project linked to this edition.')),
+      contribute(item)))
+  }
+  margin.append(h('details',{class:'section-index'},h('summary',{},'In this release'),index))
+  if (item.followUpStudies?.length) margin.append(h('section',{},heading(2,'Follow-up studies'),
+    item.followUpStudies.map(study=>div('study-link',link(routeRelease(study.id),'text-link',study.title,icon('right')),
+      p('tiny',study.author,' · ',date(study.publishedAt))))))
   item.documents.forEach((doc,i)=>part(doc.title,'doc-'+i,[kicker('Document '+String(i+1).padStart(2,'0')+' / Revision '+doc.revision),heading(2,doc.title),p('prose',doc.body),
     documentSources(doc.sourceIds,item.evidence,source=>h('a',{href:routeRelease(item.id)+'?source='+enc(source.id),class:'text-link',
       onclick:event=>{if(!(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)){event.preventDefault();focusSource(source.id)}}},source.title,icon('right')))]))
@@ -1576,7 +1601,8 @@ function publicRelease(item) {
       p('byline',item.author,' · ',date(item.publishedAt),' · ',count(item.documents.length,'document'),' · ',count(item.evidence.length,'source')),
       item.contributors?.length>0&&p('tiny','Contributors: '+item.contributors.join(', ')),
       item.publishedBy&&item.publishedBy!==item.author&&p('tiny','Published by '+item.publishedBy)),
-    div('reader-grid',index,content))
+    ...(item.buildsOn===undefined?[]:[sourceReference(item.buildsOn)]),
+    div('reader-grid',margin,content))
 }
 
 async function route() {
