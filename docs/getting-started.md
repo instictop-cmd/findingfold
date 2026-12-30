@@ -4,7 +4,7 @@ This is for you, the person running it, not for the researchers using it. It exp
 
 ## Live now
 
-The app is deployed at **https://findingfold.instictop.workers.dev** on Cloudflare (account instictop@gmail.com). The first administrator account is `instictop@gmail.com`. College Google sign-in is not active yet because it needs OAuth credentials from Google Cloud Console.
+The [campus workspace](https://findingfold.instictop.workers.dev) supports college Google sign-in. Choose **Continue with college Google** to use your college account. For password accounts, choose **Other sign-in options**.
 
 ## Letting students and faculty join
 
@@ -20,7 +20,7 @@ Sign in as an admin, open **Admin → Signup settings**, and enable **Google aut
 
 **The Cloudflare version (the launch target):**
 - The same app logic runs on Cloudflare Workers. The database lives in a Cloudflare "Durable Object" (a small SQLite database Cloudflare keeps for you).
-- College Google sign-in: only accounts in your allowed domain (`srmap.edu.in`) can sign in, and only if an administrator invited them first.
+- College Google sign-in: only accounts in your allowed domain (`srmap.edu.in`) can sign in, with an invitation required when Google auto-signup is off.
 - Email queue: invitations, contribution notices, decisions and password resets are queued in the database and sent by a scheduled job through Resend (an email service).
 - In-app notices page, and a password-reset screen.
 

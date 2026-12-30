@@ -4,7 +4,7 @@ const header = document.querySelector('#header')
 const dialog = document.querySelector('#dialog')
 const notice = document.querySelector('#notice')
 const svgNS = 'http://www.w3.org/2000/svg'
-const stages = {question:'Question', researching:'Researching', writing:'Writing', review:'Review', published:'Published'}
+const stages = {question:'Question', researching:'Researching', writing:'Writing', review:'Review', published:'Completed'}
 const tabs = {
   overview:['Overview','grid'], notebook:['Notebook','book'], evidence:['Evidence','link'],
   discussion:['Discussion','chat'], tasks:['Tasks','check'], people:['People','people'], releases:['Releases','globe']
@@ -60,6 +60,7 @@ const paths = {
   chat:'M4 4h16v13H9l-5 4zM8 9h8M8 13h5', check:'M4 12l5 5L20 6',
   lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',
   edit:'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4',
+  bell:'M18 9a6 6 0 0 0-12 0c0 5-2 6-3 8h18c-1-2-3-3-3-8ZM10 20a2.3 2.3 0 0 0 4 0',
   clock:'M3 12a9 9 0 1 1 9 9 9 9 0 0 1-7-3M3 6v6h6M12 7v6l3 2',
   copy:'M9 9h12v12H9zM5 15H3V3h12v2', download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
   down:'m6 9 6 6 6-6', back:'M19 6H9a5 5 0 0 0 0 10h11M15 11l5 5-5 5',
@@ -206,19 +207,24 @@ function themeSwitcher() {
   return group
 }
 window.FindingfoldTheme?.onChange?.(()=>syncThemeSwitchers())
+function libraryLabel() { return state.libraryPrivate?'Campus library':'Public library' }
 function nav(current) {
   const user=state.user
-  const navlink=(key, href, label, symbol)=>h('a',{class:'navlink',href,'aria-current':current===key?'page':null},icon(symbol),label)
+  const navlink=(key,href,label,symbol)=>h('a',{class:'navlink '+key,href,title:label,'aria-label':label,
+    'aria-current':current===key?'page':null},icon(symbol),span('',label))
+  const appearance=div('appearance',span('tiny','Appearance'),themeSwitcher())
   const account=user && h('details',{class:'account'},
     h('summary',{'aria-label':'Account menu'},span('avatar',initials(user.name)),span('nav-name',user.name),icon('down')),
-    div('account-menu',h('strong',{},user.name),p('muted',user.email),pill(user.role),
+    div('account-menu',h('strong',{},user.name),p('muted',user.email),pill(user.role),appearance,
       btn('Change password',()=>{ account.open=false; changePassword() },'menu-action','lock'),
       user.role==='admin' && btn('Invite researcher',()=>{ account.open=false; invite() },'menu-action','people'),
       user.role==='admin' && btn('Admin dashboard',()=>{ account.open=false; go('#/admin') },'menu-action','lock'),
       btn('Sign out',async()=>{
         account.open=false
         try {
+          if (replyDrafts.size && !window.confirm('Sign out and discard unsent replies?')) return
           await post('/api/auth/logout',{})
+          replyDrafts.clear()
           state.user=null
           state.next=null
           main.replaceChildren()
@@ -226,21 +232,27 @@ function nav(current) {
           tell('Signed out.')
         } catch(err){ tell(err.message) }
       },'menu-action','left')))
+  const preferences=!user && h('details',{class:'account'},
+    h('summary',{'aria-label':'Appearance',title:'Appearance'},icon('monitor'),icon('down')),
+    div('account-menu',appearance))
   header.replaceChildren(div('wrap mast',
     link(user?'#/desk':'#/library','brand',mark(),'Findingfold'),
-    h('nav',{'aria-label':'Main'},user && navlink('desk','#/desk','My desk','grid'),navlink('library','#/library','Public library','globe'),
-      user&&navlink('contributions','#/contributions','My contributions','chat'),
-      user&&navlink('notifications','#/notifications','Notices','clock'),
-      user?.role==='admin'&&navlink('admin','#/admin','Admin','people')),
-    div('mast-right',themeSwitcher(),account || link(authHref(),'btn primary small-btn',authText(),icon('right')))))
+    user && h('nav',{'aria-label':'Main'},navlink('desk','#/desk','My projects','grid'),
+      navlink('library','#/library','Library','globe'),
+      navlink('contributions','#/contributions','My contributions','chat'),
+      navlink('notifications','#/notifications','Notices','bell')),
+    div('mast-right',
+      !user && !['library','signin','setup'].includes(current) && link(authHref(),'btn primary small-btn',authText()),
+      account || preferences)))
 }
 document.addEventListener('click',event=>{
-  const menu=document.querySelector('details.account[open]')
-  if (menu && !menu.contains(event.target)) menu.open=false
+  document.querySelectorAll('details.account[open],details.project-actions[open]').forEach(menu=>{
+    if (!menu.contains(event.target)) menu.open=false
+  })
 })
 document.addEventListener('keydown',event=>{
   if (event.key==='Escape') {
-    const menu=document.querySelector('details.account[open]')
+    const menu=document.querySelector('details.account[open],details.project-actions[open]')
     if (menu) { menu.open=false; menu.querySelector('summary').focus() }
   }
 })
@@ -323,8 +335,10 @@ function canDismiss() {
 function dismiss() { if (canDismiss()) closePopup() }
 dialog.addEventListener('input',()=>{ dialog.dataset.dirty='1' })
 dialog.addEventListener('cancel',event=>{event.preventDefault();dismiss()})
+// Private replies survive in-app navigation only, never persisted to shared browser storage.
+const replyDrafts=new Map()
 window.addEventListener('beforeunload',event=>{
-  if (dialog.dataset.dirty) {event.preventDefault();event.returnValue=''}
+  if (dialog.dataset.dirty || replyDrafts.size) {event.preventDefault();event.returnValue=''}
 })
 function done(message,href) {
   closePopup()
@@ -356,7 +370,7 @@ function citationDownload(item,url) {
       id:'findingfold-'+item.id,
       type:'report',
       title:item.title,
-      author:[{literal:item.author}],
+      author:(item.authors || [item.author]).map(literal=>({literal})),
       issued:{'date-parts':[iso.split('-').map(Number)]},
       publisher:'Findingfold',
       URL:url
@@ -407,7 +421,7 @@ async function adminPage() {
     if (settings.openSignup) openChoice.querySelector('input').checked=true
     const googleChoice=checkbox('googleSignup','yes','Let college accounts sign in with Google and create their account automatically, with no invitation.')
     if (settings.googleSignup) googleChoice.querySelector('input').checked=true
-    const privateChoice=checkbox('libraryPrivate','yes','Require sign-in to browse the public library and open releases. Turn this off when the workspace opens to outside readers.')
+    const privateChoice=checkbox('libraryPrivate','yes','Require sign-in to browse the library and open releases. Turn this off when the workspace opens to outside readers.')
     if (settings.libraryPrivate) privateChoice.querySelector('input').checked=true
     popup('Signup settings',form([
       p('muted','These are separate paths. The Google option applies to verified college Google accounts. The password option applies to the Join workspace form. Both can be limited to college email domains, and you can turn both off to stay invitation-only.'),
@@ -439,7 +453,7 @@ async function adminPage() {
     },!user.suspended)
   const domainCopy=settings.signupDomains?' Allowed domains: '+settings.signupDomains+'.':' No domain limit set.'
   const signupStatus=[settings.googleSignup&&'Google open',settings.openSignup&&'Password open'].filter(Boolean).join(', ')||'Invite only'
-  const libraryCopy=settings.libraryPrivate?' The public library requires sign-in.':' The public library is readable without an account.'
+  const libraryCopy=settings.libraryPrivate?' The campus library requires sign-in.':' The public library is readable without an account.'
   const signupCopy=[
     settings.googleSignup?'College accounts can join automatically with Google sign-in.':'Google sign-in needs an invitation.',
     settings.openSignup?'Password signup is open from the Join page.':'Password signup needs an invitation.',
@@ -493,7 +507,7 @@ async function policyPage(kind) {
       ])),
       policySection('Who can see it',policyList([
         'Private project content and uploaded files: only members of that project.',
-        'A public release: only the selected documents, sources, files, and summary, readable by anyone.',
+        'Published editions include selected content, credits and the publisher’s name. '+(state.libraryPrivate?'Only signed-in members can currently read them.':'Anyone can read them.'),
         'Private contributions: the reader who sent the contribution and the project owner.',
         'Workspace admins: the account list (name, email, role, joined date, status, project count). Admin tools do not open private projects.',
         'The workspace operator controls the server, database, and backups and can access stored data for operations and support.'
@@ -511,7 +525,7 @@ async function policyPage(kind) {
     blocks=[
       policySection('Using this workspace',p('','By creating an account or using this Findingfold workspace, you agree to these terms. Use it only for lawful research and education, and follow your institution’s rules.')),
       policySection('Your content',p('','You keep ownership of the work you add. You give the workspace operator permission to store, display, back up, and process that content to run the service. Only upload material you have the right to use.')),
-      policySection('Public releases',p('','Content selected for a public release can be read, cited, and copied by anyone. Withdrawal stops the public link but cannot retrieve copies already saved. Do not publish private personal data or secrets.')),
+      policySection('Published releases',p('','Library readers can read, cite and copy published content. If the library opens to the public, anyone can access earlier releases. Withdrawal stops the public link but cannot retrieve copies already saved. Do not publish private personal data or secrets.')),
       policySection('Acceptable use',policyList([
         'Do not upload malware, illegal content, or material that violates privacy or research-ethics rules.',
         'Do not try to access projects, accounts, or files you are not allowed to see.',
@@ -528,7 +542,7 @@ async function policyPage(kind) {
       policySection('What is kept',policyList([
         'Active projects and their notebook pages, revisions, source links, uploaded files, discussions, tasks, and releases are kept while the workspace is active.',
         'Archived projects stay stored until the owner or operator removes them. Archiving does not delete anything.',
-        'Withdrawn releases are hidden from the public library but stay in the workspace history for the owner and audit trail.',
+        'Withdrawn releases are hidden from the library but stay in the workspace history for the owner and audit trail.',
         'Suspended accounts stay stored and can be restored. Suspension does not delete work or memberships.',
         'Uploaded files stay with their source record until the operator removes the data. There is no automatic file deletion.'
       ])),
@@ -545,16 +559,16 @@ async function policyPage(kind) {
   const article=h('article',{class:'paper policy'},p('policy-lead',kind==='privacy'?'This page explains what this workspace stores, who can see it, and how to ask for changes.':kind==='terms'?'These terms explain what is expected when you use this workspace.':'These rules explain how long this workspace keeps different kinds of data and how removal works.'),...blocks.flat())
   setPage(titles[kind],div('reading',
     div('section-head',div('head-copy',kicker('Workspace policy'),heading(1,titles[kind]),p('muted','Run by '+policy.operator+updated)),
-      link(state.user?'#/desk':'#/library','btn small-btn',icon('left'),state.user?'My desk':'Public library')),
+      link(state.user?'#/desk':'#/library','btn small-btn',icon('left'),state.user?'My projects':libraryLabel())),
     article,
     div('actions policy-links',
       kind!=='privacy'&&link('#/privacy','text-link','Privacy policy'),
       kind!=='terms'&&link('#/terms','text-link','Terms of use'),
       kind!=='retention'&&link('#/retention','text-link','Data retention'))))
 }
-function collegeSignIn(next) {
+function collegeSignIn() {
   const start='/api/auth/google/start'
-  const button=btn('Continue with college email',async event=>{
+  const button=btn('Continue with college Google',async event=>{
     const button=event.currentTarget
     button.disabled=true
     try {
@@ -565,11 +579,28 @@ function collegeSignIn(next) {
       tell(err.message)
     }
   },'btn primary')
-  return div('college-signin',button,
-    p('hint','Use your college Google account. Ask an administrator if you have no account yet.'),
-    next&&link(next,'text-link',icon('left'),'Back to release'))
+  const domains=state.signupDomains.map(domain=>'@'+domain).join(' or ')
+  return div('college-signin',button,p('hint',state.googleSignup
+    ? domains?'Use your '+domains+' account.':'Use your college Google account.'
+    : 'Use the Google account invited to this workspace.'))
+}
+function forgotPassword() {
+  const panel=div('auth-panel',heading(1,'Forgot password?'),
+    state.google&&p('muted','If you use Google, sign in with your college account.'),
+    state.emailRecovery
+      ? form([field('email','Account email',{type:'email',autocomplete:'email',maxlength:254})],
+        'Send reset link',async ({email},_,el)=>{
+          await post('/api/auth/password-reset/request',{email})
+          const message=h('p',{role:'status',tabindex:'-1'},'If this email matches an account, a reset link will arrive shortly. Check your spam folder. The link expires in 30 minutes.')
+          el.replaceWith(message)
+          message.focus()
+        })
+      : p('muted','Email recovery is unavailable here. Ask your workspace administrator to reset your password.'),
+    link('#/signin','text-link',icon('left'),'Back to sign in'))
+  setPage('Forgot password',div('auth-grid',div('auth-art',plate()),panel))
 }
 function resetPassword(token) {
+  if (!token) return forgotPassword()
   setPage('Reset password',div('auth-grid',
     div('auth-art',kicker('Findingfold  /  Research workspace'),heading(2,'Choose a new',h('br'),h('em',{},'password.')),plate()),
     div('auth-panel',heading(1,'Reset password'),p('muted','Use the link from your email within 30 minutes.'),
@@ -577,9 +608,10 @@ function resetPassword(token) {
         'Save new password',async data=>{
           await post('/api/auth/password-reset/confirm',{token,password:data.password})
           state.user=null
-          go('#/signin')
+          location.replace('#/signin')
           tell('Password changed. Sign in again.')
         }),
+      link('#/forgot','text-link','Request another link'),
       link('#/signin','text-link',icon('left'),'Back to sign in'))))
 }
 function auth(mode, next) {
@@ -606,17 +638,20 @@ function auth(mode, next) {
   })
   setPage(name,div('auth-grid',
     div('auth-art',kicker('Findingfold  /  Research workspace'),heading(2,'One question,',h('br'),h('em',{},'many hands.')),plate()),
-    div('auth-panel',heading(1,name),p('muted',text),login&&state.google&&collegeSignIn(next),authForm,
+    div('auth-panel',heading(1,name),p('muted',text),login&&state.google&&collegeSignIn(),authForm,
+      login&&link('#/forgot','text-link','Forgot password?'),
       !setup && p('footnote',login?(state.openSignup?'New here? ':'Have an invitation? '):'Already a member? ',
         link((login?'#/register':'#/signin')+returnQuery,'underline',login?(state.openSignup?'Create an account':'Join workspace'):'Sign in')),
       next && link(next,'text-link',icon('left'),'Back to release'),
-      link('#/library','text-link',icon('left'),'Public library'))))
+      link('#/library','text-link',icon('left'),libraryLabel()))))
 }
 
+const releaseFilters={live:'With live releases',none:'No live releases'}
 function catalogQuery(q,stage,offset) {
   const params=new URLSearchParams()
   if(q) params.set('q',q)
   if(Object.hasOwn(stages,stage)) params.set('stage',stage)
+  if(Object.hasOwn(releaseFilters,stage)) params.set('releases',stage)
   if(offset) params.set('offset',offset)
   return params.size?'?'+params:''
 }
@@ -643,8 +678,10 @@ function catalog({type,endpoint,initial,q,stage,nextOffset}) {
   const summary=p('kicker')
   summary.setAttribute('role','status')
   const input=h('input',{type:'search',name:'q',value:q,placeholder:isDesk?'Search projects':'Search releases','aria-label':isDesk?'Search projects':'Search releases',maxlength:180})
-  const selector=isDesk&&h('select',{name:'stage','aria-label':'Filter by stage'},h('option',{value:''},'All stages'),
-    Object.entries(stages).map(([key,value])=>h('option',{value:key,selected:key===stage},value)))
+  const options=choices=>Object.entries(choices).map(([key,value])=>h('option',{value:key,selected:key===stage},value))
+  const selector=isDesk&&h('select',{name:'filter','aria-label':'Filter projects'},h('option',{value:''},'All projects'),
+    h('optgroup',{label:'Publication'},options(releaseFilters)),
+    h('optgroup',{label:'Research stage'},options(stages)))
   const clear=btn('Clear filters',()=>{input.value='';if(selector)selector.value='';run();input.focus()},'btn small-btn')
   const render=()=>{
     more.hidden=nextOffset==null
@@ -652,8 +689,8 @@ function catalog({type,endpoint,initial,q,stage,nextOffset}) {
     if (!items.length) {
       const filteredView=!!(query||currentStage)
       results.replaceChildren(filteredView ? empty('search','No matches','Try another search or clear your filters.',clear) :
-        isDesk ? empty('book','Start with a question','Create a private project or ask a project owner to add you.',btn('New project',()=>projectEditor(),'btn primary','plus')) :
-          empty('book','No releases yet','Public editions will appear here when project owners publish them.'))
+        isDesk ? empty('book','Start with a question','Create a private project or ask a project owner to add you.') :
+          empty('book','No releases yet','Releases will appear here when project owners publish them.'))
     } else results.replaceChildren(...items.map(item=>isDesk?projectRow(item):releaseRow(item)))
   }
   let delay
@@ -688,49 +725,47 @@ function catalog({type,endpoint,initial,q,stage,nextOffset}) {
   selector&&selector.addEventListener('change',run)
   const search=h('form',{class:'search',role:'search',onsubmit:e=>{e.preventDefault();run()}},div('search-input',icon('search'),input),selector)
   render()
-  return h('section',{class:'catalog'},div('section-head',div('',kicker(isDesk?'Private workspace':'Public library'),heading(2,isDesk?'Your projects':'Published releases')),search),
-    div('list-caption',summary,span('tiny',isDesk?'Updated':'Published')),results,more)
+  return h('section',{class:'catalog'},div('section-head',!isDesk && heading(state.user?1:2,state.user?libraryLabel():'Published releases'),search),
+    div('list-caption',summary,!isDesk && span('tiny','Published')),results,more)
 }
 function projectRow(project) {
-  const meta=[count(project.documentCount,'document'),count(project.evidenceCount,'source'),count(project.memberCount,'member')].join(' · ')
+  const publication=project.snapshotCount ? count(project.snapshotCount,'live release') : 'No live releases'
+  const meta=[count(project.memberCount,'member'),publication].join(' · ')
   const row=link(routeProject(project.id),'entry',spine(project.id),div('entry-main',
-    div('inline',heading(3,project.title),stagePill(project.stage),project.archivedAt&&pill('Archived')),
-    p('line-clamp',project.question),p('tiny',meta)),
-    span('row-date',date(project.updatedAt)),icon('right'))
+    div('inline',heading(2,project.title),stagePill(project.stage),project.archivedAt&&pill('Archived')),
+    p('line-clamp',project.question),p('tiny',meta,' · Updated ',date(project.updatedAt))),icon('right'))
   return project.role==='owner' && project.pendingProposalCount>0 ?
     div('project-entry',row,link(routeProject(project.id,'releases','inbox'),'review-link',
       icon('chat'),count(project.pendingProposalCount,'awaiting review','awaiting review'))) : row
 }
 function releaseRow(release) {
   const meta=[release.author,count(release.documentCount,'document'),count(release.evidenceCount,'source')].filter(Boolean).join(' · ')
-  return link(routeRelease(release.id),'entry',spine(release.id),div('entry-main',heading(3,release.title),
+  return link(routeRelease(release.id),'entry',spine(release.id),div('entry-main',heading(state.user?2:3,release.title),
     release.summary&&p('line-clamp',release.summary),
     release.nextCheck&&p('entry-check',pill('Next check'),span('line-clamp',release.nextCheck)),
     p('tiny',meta)),
     span('row-date',date(release.publishedAt)),icon('upRight'))
 }
 function library(data,q,locked=false) {
-  const cta=state.user?'#/desk':authHref()
-  const membersOnly=div('catalog',
-    div('section-head',div('head-copy',kicker('Members only'),heading(2,'Published releases'),
-      p('muted','Sign in with your college account to browse releases from this workspace.'))),
-    empty('lock','The library is private','Published editions and their citations are available to signed-in members of this workspace.',
-      link(authHref(),'btn primary',authText(),icon('right'))))
-  setPage('Public library',
-    div('hero',div('hero-copy',kicker(span('dot'),'Research workspace'),heading(1,'Ask a question.',h('br'),h('em',{},'Build an answer.')),
-      p('lead','Collect sources, write together and publish the evidence behind your findings.'),
-      div('actions',link(cta,'btn primary',state.user?'Go to my desk':authText(),icon('right')),
-        !state.user&&!state.setupRequired&&link('#/register','text-link',state.openSignup?'Create an account':'Join with a code',icon('upRight')))),
-      div('hero-plate',plate())),
-    locked ? membersOnly : catalog({type:'library',endpoint:'/api/snapshots',initial:data.snapshots,nextOffset:data.nextOffset,q}))
+  const content=[]
+  if (!state.user) {
+    const google=state.google&&!state.setupRequired
+    content.push(div('hero',div('hero-copy',kicker(span('dot'),libraryLabel()),
+      heading(1,'Ask a question.',h('br'),h('em',{},'Build an answer.')),
+      p('lead','A shared research workspace for students and faculty. Collect sources, write together and publish your findings.'),
+      div('actions',google?collegeSignIn():link(authHref(),'btn primary',authText(),icon('right')),
+        google?link('#/signin','text-link','Other sign-in options',icon('right')):
+          !state.setupRequired&&link('#/register','text-link',state.openSignup?'Create an account':'Join with a code',icon('upRight')))),
+      div('hero-plate',plate())))
+  }
+  if (!locked) content.push(catalog({type:'library',endpoint:'/api/snapshots',initial:data.snapshots,nextOffset:data.nextOffset,q}))
+  setPage(libraryLabel(),...content)
 }
 function stagePill(stage) {
   return span('stage '+(Object.hasOwn(stages,stage)?stage:'question'),stages[stage] || stage)
 }
 function desk(data,q,stage) {
-  setPage('My desk',div('desk-hero',
-    div('',kicker('My desk'),heading(1,'Research ',h('em',{},'notebook')),p('lead','A private home for your questions and work in progress.')),
-    plate(true),btn('New project',()=>projectEditor(),'btn primary','plus')),
+  setPage('My projects',div('desk-head',heading(1,'My projects'),btn('New project',()=>projectEditor(),'btn primary','plus')),
     catalog({type:'desk',endpoint:'/api/projects',initial:data.projects,nextOffset:data.nextOffset,q,stage}))
 }
 function projectEditor(project) {
@@ -776,12 +811,19 @@ function projectPage(data,tab,child) {
         'aria-description':pending?count(pending,'private contribution awaiting review','private contributions awaiting review'):null},icon(symbol),title,
         pending&&h('span',{class:'tab-count','aria-hidden':'true'},pending))
     }))
-  const top=div('project-head',div('crumb',link('#/desk','text-link',icon('left'),'My desk'),
-    span('tiny meta',icon('lock'),'Private project'),pill(project.role)),
-    div('title-line',div('inline',heading(1,project.title),stagePill(project.stage),archived&&pill('Archived')),
-      div('actions',write && btn('Edit project',()=>projectEditor(project),'btn small-btn','edit'),
-        owner&&btn(archived?'Reopen project':'Archive project',archive,'btn plain small-btn',archived?'back':'lock'),
-        h('a',{href:ctx.base+'/export',class:'btn small-btn',download:'','aria-label':'Export project as JSON'},icon('download'),'Export'))))
+  const summary=h('summary',{class:'btn small-btn','aria-label':'Project actions'},
+    span('', 'Project actions'),icon('down'),span('project-more', '•••'))
+  const actions=h('details',{class:'project-actions'},summary,
+    h('div',{class:'account-menu',onclick:()=>{actions.open=false}},
+      write&&btn('Edit project',()=>projectEditor(project),'menu-action','edit'),
+      h('a',{href:ctx.base+'/export',class:'menu-action',download:''},icon('download'),'Export project as JSON'),
+      owner&&btn(archived?'Reopen project':'Archive project',archive,archived?'menu-action':'menu-action red',archived?'back':'lock')))
+  const published=data.snapshots.filter(item=>!item.withdrawnAt).length
+  const top=div('project-head',
+    div('project-toolbar',heading(1,project.title),actions),
+    div('project-meta tiny',span('meta',icon('lock'),'Private project'),pill(project.role),
+      archived?pill('Archived'):stagePill(project.stage),
+      link(ctx.to('releases'),'text-link',published?count(published,'live release'):'No live releases')))
   const views={overview,notebook,evidence,discussion,tasks,people,releases}
   const content=views[tab](ctx,child)
   setPage(project.title+' / '+tabs[tab][0],top,projectNav,h('section',{class:'work'},
@@ -801,14 +843,25 @@ function projectPage(data,tab,child) {
   }
 }
 function overview(ctx) {
-  const {project,documents,evidence:sources,threads,tasks:allTasks,members,snapshots,to,write,owner}=ctx
+  const {project,documents,evidence:sources,threads,tasks:allTasks,members,to,write,owner}=ctx
   const latestDocs=documents.slice().sort((a,b)=>new Date(b.updatedAt)-new Date(a.updatedAt)).slice(0,3)
-  const openTasks=allTasks.filter(task=>task.status!=='done')
   function module(tab,title,items,placeholder) {
     return h('section',{class:'module'},link(to(tab),'module-title',icon(tabs[tab][1]),heading(3,title),icon('right')),
       items.length?div('mini-list',items):p('muted',placeholder))
   }
   const counts=Object.keys(stances).map(key=>sources.filter(source=>source.stance===key).length)
+  const openTasks=div('overview-tasks')
+  function showOpenTasks() {
+    const open=allTasks.filter(task=>task.status==='open').slice(0,3)
+    openTasks.replaceChildren(...open.map(task=>h('label',{class:'mini-row task'},
+      taskCheckbox(ctx,task,openTasks,()=>{
+        showOpenTasks()
+        const next=openTasks.querySelector('input') || openTasks.closest('.module').querySelector('a')
+        next.focus({preventScroll:true})
+      }),span('task-title',task.title))))
+    if (!open.length) openTasks.append(p('muted',allTasks.length?'All tasks complete.':'No tasks yet. Agree on the next step with your team.'))
+  }
+  showOpenTasks()
   return div('overview',
     div('question-card',div('question-inner',kicker('Research question'),heading(2,project.question),
       project.description&&p('prose',project.description),
@@ -824,12 +877,10 @@ function overview(ctx) {
       module('evidence','Evidence',sources.length?Object.entries(stances).map(([key,label],i)=>
         link(to('evidence',key),'mini-row',span('meta',span('dot '+key),label),span('number',counts[i]))):[],
         'Collect the sources that support or challenge your answer.'),
-      module('tasks','Open tasks',openTasks.slice(0,3).map(task=>link(to('tasks'),'mini-row',span('meta',span('square'),task.title))),
-        allTasks.length?'All tasks complete.':'No tasks yet. Agree on the next step with your team.'),
+      module('tasks','Open tasks',[openTasks]),
       module('discussion','Discussion',threads.slice(0,3).map(thread=>link(to('discussion',thread.id),'mini-row',span('',thread.title),span('tiny',count(thread.comments.length,'reply','replies')))),
         'Open a thread for questions, feedback or a decision.')),
     div('overview-foot',link(to('people'),'text-link',icon('people'),count(members.length,'member')),
-      link(to('releases'),'text-link',icon('globe'),count(snapshots.filter(x=>!x.withdrawnAt).length,'public release')),
       span('tiny','Updated '+date(project.updatedAt,true))))
 }
 function missing(title,destination) {
@@ -1022,6 +1073,21 @@ function evidenceEditor(ctx) {
     done('Evidence added.',ctx.to('evidence'))
   },{cancel:true}))
 }
+function replyForm(ctx,id) {
+  const key=ctx.to('discussion',id)
+  const reply=field('body','Reply',{type:'textarea',maxlength:10000,rows:4,placeholder:'Write a reply…',
+    value:replyDrafts.get(key)||'',help:'Unsent replies stay in this tab until you refresh, close it or sign out.'})
+  reply.addEventListener('input',event=>{
+    const value=event.target.value
+    if (value) replyDrafts.set(key,value)
+    else replyDrafts.delete(key)
+  })
+  return form(reply,'Post reply',async (data,_,el)=>{
+    await post(ctx.base+'/threads/'+enc(id)+'/comments',data)
+    if (replyDrafts.get(key)===data.body) replyDrafts.delete(key)
+    if (el.isConnected && location.hash===key) done('Reply posted.')
+  })
+}
 function discussion(ctx,id) {
   const {threads,write,to}=ctx
   if (id) {
@@ -1032,10 +1098,7 @@ function discussion(ctx,id) {
       heading(3,count(thread.comments.length,'reply','replies')),
       div('comments',thread.comments.map(comment=>h('article',{class:'comment'},span('avatar',initials(comment.author)),
         div('',p('tiny',byline(comment)),p('prose',comment.body))))),
-      write&&form(field('body','Reply',{type:'textarea',maxlength:10000,rows:4,placeholder:'Write a reply…'}),'Post reply',async data=>{
-        await post(ctx.base+'/threads/'+enc(id)+'/comments',data)
-        done('Reply posted.')
-      }))
+      write&&replyForm(ctx,id))
   }
   const create=()=>popup('New discussion',form([
     field('title','Thread title',{maxlength:180}),
@@ -1046,9 +1109,29 @@ function discussion(ctx,id) {
   },{cancel:true}))
   return [sectionTitle('Discussion','Keep questions and decisions with the work.',write&&btn('New thread',create,'btn primary','plus')),
     threads.length?div('entries',threads.map(thread=>link(to('discussion',thread.id),'entry',span('file-icon',icon('chat')),
-      div('entry-main',heading(3,thread.title),p('line-clamp',thread.body.slice(0,330)),p('tiny',byline(thread))),
+      div('entry-main',heading(3,thread.title),p('line-clamp',thread.body.slice(0,330)),p('tiny',byline(thread)),
+        write&&replyDrafts.has(to('discussion',thread.id))&&pill('Unsent reply')),
       span('tiny',count(thread.comments.length,'reply','replies')),icon('right')))):
       empty('chat','No discussions yet','Start a thread to ask for feedback or document a decision.')]
+}
+function taskCheckbox(ctx,task,list,refresh) {
+  const checked=task.status==='done'
+  const box=h('input',{type:'checkbox',checked,disabled:!ctx.write||task.saving,'aria-label':(checked?'Reopen ':'Complete ')+task.title})
+  box.addEventListener('change',async()=>{
+    box.disabled=true
+    task.saving=true
+    const status=box.checked?'done':'open'
+    try {
+      await patch(ctx.base+'/tasks/'+enc(task.id),{status})
+      task.status=status
+    } catch(err) { tell(err.message) }
+    finally { delete task.saving }
+    if (!list.isConnected) return
+    refresh()
+    if (task.status===status) tell(status==='done'?'Task completed.':'Task reopened.')
+  })
+  box.taskId=task.id
+  return box
 }
 function tasks(ctx) {
   const {tasks:items,write}=ctx
@@ -1059,20 +1142,10 @@ function tasks(ctx) {
     counter.textContent=count(open.length,'open task')+' · '+(items.length-open.length)+' complete'
     list.replaceChildren(...[...open,...items.filter(t=>t.status==='done')].map(task=>{
       const checked=task.status==='done'
-      const box=h('input',{type:'checkbox',checked,disabled:!write,'aria-label':(checked?'Reopen ':'Complete ')+task.title})
-      box.addEventListener('change',async()=>{
-        box.disabled=true
-        const status=box.checked?'done':'open'
-        try {
-          await patch(ctx.base+'/tasks/'+enc(task.id),{status})
-          task.status=status
-          if (!list.isConnected) return
-          render()
-          list.querySelectorAll('input').forEach(input=>{if(input.taskId===task.id)input.focus()})
-          tell(status==='done'?'Task completed.':'Task reopened.')
-        } catch(err) {box.checked=checked;box.disabled=false;tell(err.message)}
+      const box=taskCheckbox(ctx,task,list,()=>{
+        render()
+        list.querySelectorAll('input').forEach(input=>{if(input.taskId===task.id)input.focus()})
       })
-      box.taskId=task.id
       return h('label',{class:'task'+(checked?' checked':'')},box,span('task-title',task.title),span('tiny',byline(task)))
     }))
   }
@@ -1157,41 +1230,84 @@ function teamTransfers(ctx) {
     sectionTitle('Ownership handoff','Offer the owner role to a project member. Transfers require their consent and do not change the research records.'),
     proposalPane(path,render,'Couldn’t load ownership offers. You can still manage project membership above.',{key:'transfers',label:'ownership offers'}))
 }
+function citationText(author,title,publishedAt,url='') {
+  return author+'. ('+new Date(publishedAt).toISOString().slice(0,10)+'). '+title+'. Findingfold.'+(url?' '+url:'')
+}
 function releaseOptions(ctx) {
+  const authors=[state.user.id], contributors=[]
+  const names=new Map(ctx.members.map(member=>[member.id,member.name]))
+  const credits=div('stack')
+  const preview=p('citation')
+  const picker=h('select',{'aria-label':'Project member to credit'})
+  const addAuthor=btn('Add author',()=>addCredit(authors),'btn small-btn')
+  const addContributor=btn('Add contributor',()=>addCredit(contributors),'btn small-btn')
+  function addCredit(list) {
+    if (!picker.value) return
+    const id=picker.value
+    list.push(id)
+    renderCredits(id)
+  }
+  function renderCredits(focusId) {
+    check.checked=false
+    dialog.dataset.dirty='1'
+    const rows=(ids,role)=>ids.map((id,i)=>{
+      const action=(label,fn)=>h('button',{type:'button',class:'btn small-btn plain','aria-label':label+' '+names.get(id),
+        onclick:()=>{fn();renderCredits(id)}},label)
+      return h('div',{class:'actions','data-credit':id},span('strong',names.get(id)),span('tiny',role+(ids===authors?' '+(i+1):'')),
+        ids===authors&&i>0&&action('Move up',()=>ids.splice(i-1,0,...ids.splice(i,1))),
+        action('Remove',()=>ids.splice(i,1)))
+    })
+    credits.replaceChildren(...rows(authors,'Author'),...rows(contributors,'Contributor'))
+    const available=ctx.members.filter(m=>!authors.includes(m.id)&&!contributors.includes(m.id))
+    picker.replaceChildren(...available.map(m=>h('option',{value:m.id},m.name+' · '+m.email)))
+    picker.parentElement.hidden=!available.length
+    if (focusId) {
+      const row=Array.from(credits.children).find(item=>item.dataset.credit===focusId)
+      const target=row?.querySelector('button:last-child')||picker
+      target.focus()
+    }
+    updateCitation()
+  }
   const review=div('release-preview')
   const dependencies=div('reference-dependencies')
   dependencies.setAttribute('role','status')
-  const documents=ctx.documents.map(doc=>
-    checkbox('documentIds',doc.id,[h('strong',{},doc.title),span('tiny','Revision '+doc.revision)]))
+  const documents=ctx.documents.map(doc=>{
+    const blank=!doc.body.trim()
+    const option=checkbox('documentIds',doc.id,[h('strong',{},doc.title),
+      span('tiny',blank?'Empty draft · Add text before publishing.':'Revision '+doc.revision)])
+    option.querySelector('input').disabled=blank
+    return option
+  })
   const evidence=ctx.evidence.map(item=>
     checkbox('evidenceIds',item.id,[h('strong',{},item.title),span('tiny',stances[item.stance]+' · '+(safeUrl(item.url)?.host||item.fileName||'Uploaded file'))]))
-  const confirm=checkbox('confirmPublic','yes','I have permission to publish the selected material and understand that anyone can read and copy it.',true)
+  const confirm=checkbox('confirmPublic','yes','I have permission to publish this material and list the selected people in this order.',true)
   const check=confirm.querySelector('input')
   const urlCheck=checkbox('confirmSourceParams','yes','I reviewed the full URLs and chose to publish their parameters and fragments.')
   const urlWarning=div('warning',p('hint','Some selected links contain a query or fragment. Check the complete URLs below for private identifiers.'),urlCheck)
   urlWarning.hidden=true
   const elements=[
-    p('muted','Publish a fixed edition of selected work. The project, members, tasks, discussions and earlier revisions stay private.'),
+    p('muted','Publish a fixed edition. Only selected work, credited names and the publisher’s name are shared.'),
     field('title','Release title',{maxlength:180}),
-    field('summary','Public summary (optional)',{required:false,type:'textarea',rows:3,maxlength:3000}),
+    field('summary','Release summary (optional)',{required:false,type:'textarea',rows:3,maxlength:3000}),
     field('nextCheck','What to check next (optional)',{required:false,type:'textarea',rows:3,maxlength:1200,
-      help:'Give readers one concrete way to verify, challenge or extend this work. It will appear in the public release.'}),
+      help:'Give readers one concrete way to verify, challenge or extend this work. It will appear in the release.'}),
     ctx.snapshots.some(item=>!item.withdrawnAt)&&field('priorEditionId','Earlier edition (optional)',{required:false,value:'',
       choices:Object.fromEntries([['','No earlier edition'],...ctx.snapshots.filter(item=>!item.withdrawnAt).map(item=>[item.id,item.title+' · '+date(item.publishedAt)])]),help:'Link a correction or continuation. Earlier content stays frozen.'}),
-    ctx.snapshots.some(item=>!item.withdrawnAt)&&field('changeNote','What changed and why? (required for follow-ups)',{required:false,type:'textarea',rows:2,maxlength:1400,help:'This note is public. Do not include private submissions or reviewer identities.'}),
+    ctx.snapshots.some(item=>!item.withdrawnAt)&&field('changeNote','What changed and why? (required for follow-ups)',{required:false,type:'textarea',rows:2,maxlength:1400,help:'Readers can see this note. Do not include private submissions or reviewer identities.'}),
+    h('fieldset',{},h('legend',{},'Authors and contributors'),
+      div('stack',p('hint','Authors appear in citations in the order shown. Contributors are acknowledged separately.'),
+        credits,div('field',picker,div('actions',addAuthor,addContributor)))),
     documents.length>0&&h('fieldset',{},h('legend',{},'Documents'),documents),
     evidence.length>0&&h('fieldset',{},h('legend',{},'Sources, including notes and links'),evidence),
     dependencies,
     review,urlWarning,
-    div('warning',p('strong','Public under your name: '+state.user.name),
+    div('field',p('strong','Citation preview'),preview),
+    div('warning',p('strong','Published by '+state.user.name),
+      p('hint',state.libraryPrivate?'Signed-in workspace members can read and copy this edition. It may become public if the library opens.':'Anyone can read and copy this edition.'),
       p('hint','Review full document text, source notes and URLs for private information. Withdrawing cannot remove copies already made.'),
       confirm)
   ]
-  const selected=()=>{
-    const ids=new FormData(el)
-    return {docs:ctx.documents.filter(d=>ids.getAll('documentIds').includes(String(d.id))),
-      sources:ctx.evidence.filter(e=>ids.getAll('evidenceIds').includes(String(e.id)))}
-  }
+  let selectionReady=false
   const requiredSources=docs=>new Set(docs.flatMap(doc=>doc.sourceIds || []))
   const missingSources=(docs,ids)=>[...requiredSources(docs)].filter(id=>!ids.includes(id))
   const el=form(elements,'Publish release',async (values,data)=>{
@@ -1202,8 +1318,8 @@ function releaseOptions(ctx) {
     const documentRevisions=Object.fromEntries(docs.map(d=>[d.id,d.revision]))
     try {
       const {snapshot}=await post(ctx.base+'/snapshots',{title:values.title,summary:values.summary,nextCheck:values.nextCheck,priorEditionId:values.priorEditionId,changeNote:values.changeNote,
-        documentIds,evidenceIds,documentRevisions,confirmPublic:values.confirmPublic==='yes',confirmSourceParams:values.confirmSourceParams==='yes'})
-      done('Public release published.',routeRelease(snapshot.id))
+        authorIds:authors,contributorIds:contributors,documentIds,evidenceIds,documentRevisions,confirmPublic:values.confirmPublic==='yes',confirmSourceParams:values.confirmSourceParams==='yes'})
+      done('Release published.',routeRelease(snapshot.id))
     } catch(err) {
       if (err.code==='revision_conflict') {
         check.checked=false
@@ -1213,9 +1329,12 @@ function releaseOptions(ctx) {
     }
   },{cancel:true})
   function refresh() {
-    const {docs,sources}=selected()
+    const ids=new FormData(el)
+    const docIds=new Set(ids.getAll('documentIds')), sourceIds=new Set(ids.getAll('evidenceIds'))
+    const docs=ctx.documents.filter(d=>docIds.has(d.id)), sources=ctx.evidence.filter(e=>sourceIds.has(e.id))
     const required=requiredSources(docs)
     const missing=missingSources(docs,sources.map(item=>item.id))
+    selectionReady=docs.length+sources.length>0&&!missing.length
     dependencies.replaceChildren(...(required.size?[div('warning',
       p('strong',missing.length?'Sources still needed':'Referenced sources selected'),
       p('hint','These sources are required by the selected documents. Sources are never shared unless you select them.'),
@@ -1229,18 +1348,31 @@ function releaseOptions(ctx) {
         documentSources(d.sourceIds,ctx.evidence,item=>span('',item.title)))),
         sources.map(item=>evidenceCard(item,true,true)),!docs.length&&!sources.length&&p('muted','Select a document or source above.'))))
   }
+  function updateCitation() {
+    const title=el.elements.namedItem('title').value.trim()
+    preview.textContent=authors.length?citationText(authors.map(id=>names.get(id)).join(', '),title||'Release title',Date.now()):'Choose at least one author.'
+    const prior=el.elements.namedItem('priorEditionId')
+    const note=el.elements.namedItem('changeNote')
+    if (prior && note) {
+      note.required=!!prior.value
+      prior.required=!!note.value.trim()
+      note.setCustomValidity(prior.value&&!note.value.trim()?'Explain what changed in this edition.':'')
+    }
+    el.querySelector('[type=submit]').disabled=!title||!authors.length||!selectionReady||!check.checked||!el.checkValidity()
+  }
   el.addEventListener('input',e=>{
-    if (e.target===check) return
-    check.checked=false
+    if (e.target!==check) check.checked=false
     if (['documentIds','evidenceIds'].includes(e.target.name)) refresh()
+    updateCitation()
   })
+  renderCredits()
   refresh()
   popup('Publish a release',el,true)
 }
 function releases(ctx) {
   const {owner,snapshots,base,archived}=ctx
   const canPublish=ctx.documents.length>0||ctx.evidence.length>0
-  const withdraw=item=>confirmAction('Withdraw release?','“'+item.title+'” will leave the public library and its link will stop working. This can’t remove copies readers already saved.','Withdraw release',async()=>{
+  const withdraw=item=>confirmAction('Withdraw release?','“'+item.title+'” will leave the library and its link will stop working. This can’t remove copies readers already saved.','Withdraw release',async()=>{
     await request(base+'/snapshots/'+enc(item.id),'DELETE',{})
     done('Release withdrawn from the library.')
   })
@@ -1249,7 +1381,7 @@ function releases(ctx) {
       item.withdrawnAt?div('withdrawn',heading(3,item.title),p('tiny','Withdrawn '+date(item.withdrawnAt)),
         owner&&item.emergencyWithdrawalReason&&p('emergency-reason',h('strong',{},'Admin withdrawal: '),item.emergencyWithdrawalReason)):
         [releaseRow(item),owner&&btn('Withdraw',()=>withdraw(item),'btn small-btn plain red')]))):
-        empty('globe','No public releases',!owner?'Only the project owner can publish.':archived?'Reopen this project to publish a release.':canPublish?
+        empty('globe','No releases yet',!owner?'Only the project owner can publish.':archived?'Reopen this project to publish a release.':canPublish?
           'Select the documents and sources you want readers to see.':'Add at least one document or source before publishing.'),
     owner&&proposalInbox(ctx)]
 }
@@ -1382,12 +1514,12 @@ function contribute(item) {
     refresh()
   },{cancel:true}))
   const render=(items,refresh)=>items.length?items.map(item=>proposalCard(item,'submitter')):paused?pausedNotice():div('contribute',
-    p('muted','Have an observation or source to add? Your response goes to the project owner, not the public library.'),
+    p('muted','Have an observation or source to add? Your response goes to the project owner, not the library.'),
     btn('Contribute privately',()=>submit(refresh),'btn small-btn','chat'))
   return h('div',{class:'release-contributions'},proposalPane(path,render,'Private contributions are unavailable right now.'))
 }
 function emergencyWithdraw(item) {
-  const confirmation=checkbox('confirmEmergency','yes','Remove this release from the public library and disable its public link.',true)
+  const confirmation=checkbox('confirmEmergency','yes','Remove this release from the library and disable its public link.',true)
   popup('Emergency withdrawal',form([
     kicker('Administrator action'),
     heading(3,item.title),
@@ -1396,12 +1528,12 @@ function emergencyWithdraw(item) {
     confirmation
   ],'Withdraw public release',async data=>{
     await post('/api/admin/releases/'+enc(item.id)+'/withdraw',{reason:data.reason,confirmEmergency:data.confirmEmergency==='yes'})
-    done('Release withdrawn from the public library.','#/library')
+    done('Release withdrawn from the library.','#/library')
   },{cancel:true,primary:'danger'}))
 }
 function publicRelease(item) {
   const url=location.origin+'/'+routeRelease(item.id)
-  const citation=item.author+'. ('+new Date(item.publishedAt).toISOString().slice(0,10)+'). '+item.title+'. Findingfold. '+url
+  const citation=citationText(item.author,item.title,item.publishedAt,url)
   const content=div('public-content')
   const index=h('nav',{class:'contents','aria-label':'Release sections'},kicker('In this release'))
   function part(title,id,body) {
@@ -1423,11 +1555,13 @@ function publicRelease(item) {
   if (item.evidence.length) part('Evidence','sources',[heading(2,'Evidence'),div('sources',item.evidence.map(entry=>evidenceCard(entry,true)))])
   part('Cite this release','cite',[heading(2,'Cite this release'),p('citation',citation),
     div('actions',copyButton(citation,'Copy citation'),citationDownload(item,url))])
-  setPage(item.title,div('section-head release-tools',link('#/library','text-link',icon('left'),'Public library'),
+  setPage(item.title,div('section-head release-tools',link('#/library','text-link',icon('left'),libraryLabel()),
     div('actions',copyButton(url),btn('Print / PDF',()=>window.print(),'btn small-btn','download'),
       state.user?.role==='admin'&&btn('Emergency withdrawal',()=>emergencyWithdraw(item),'btn small-btn plain red','lock'))),
-    div('release-head',kicker(icon('globe'),'Public release'),heading(1,item.title),item.summary&&p('prose',item.summary),
-      p('byline',item.author,' · ',date(item.publishedAt),' · ',count(item.documents.length,'document'),' · ',count(item.evidence.length,'source'))),
+    div('release-head',kicker(icon('globe'),state.libraryPrivate?'Campus release':'Public release'),heading(1,item.title),item.summary&&p('prose',item.summary),
+      p('byline',item.author,' · ',date(item.publishedAt),' · ',count(item.documents.length,'document'),' · ',count(item.evidence.length,'source')),
+      item.contributors?.length>0&&p('tiny','Contributors: '+item.contributors.join(', ')),
+      item.publishedBy&&item.publishedBy!==item.author&&p('tiny','Published by '+item.publishedBy)),
     div('reader-grid',index,content))
 }
 
@@ -1452,8 +1586,10 @@ async function route() {
   try {
     const [session,config]=await Promise.all([request('/api/session'),request('/api/auth/config')])
     if (!active()) return
+    if (state.user?.id!==session.user?.id || !session.user) replyDrafts.clear()
     state.user=session.user
     state.setupRequired=session.setupRequired
+    state.emailRecovery=config.emailRecovery===true
     state.google=config.google===true
     state.openSignup=config.openSignup===true
     state.googleSignup=config.googleSignup===true
@@ -1462,7 +1598,8 @@ async function route() {
     const [path,query]=location.hash.slice(1).split('?')
     const params=new URLSearchParams(query)
     const q=(params.get('q')||'').slice(0,180)
-    const stage=Object.hasOwn(stages,params.get('stage'))?params.get('stage'):''
+    const stage=Object.hasOwn(stages,params.get('stage'))?params.get('stage'):
+      Object.hasOwn(releaseFilters,params.get('releases'))?params.get('releases'):''
     const next=params.get('next') || ''
     const returnTo=/^#\/release\/[a-zA-Z0-9_-]{1,128}$/.test(next)?next:''
     let [view,id,tab,child]=path.split('/').filter(Boolean).map(decodeURIComponent)
@@ -1482,6 +1619,7 @@ async function route() {
       else if (view==='setup') view='signin'
     }
     nav(view==='projects'?'desk':view==='release'?'library':view)
+    if (view==='forgot') return forgotPassword()
     if (view==='reset') return resetPassword(params.get('token') || '')
     if (['privacy','terms','retention'].includes(view)) return policyPage(view)
     if (view==='admin') {

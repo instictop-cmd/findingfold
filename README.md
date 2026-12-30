@@ -2,7 +2,7 @@
 
 **Findingfold** is a shared research workspace for SRM AP students and teachers. Students and faculty can work on a research question together, keep notes and sources in one place, and publish a final version others can read and cite.
 
-Think of it as GitHub for researchers. Work stays private until the team publishes. Each public release can end with one clear “What to check next” question so another student or researcher can help. On Cloudflare, college Google sign-in is only for invited `@srmap.edu.in` accounts; the local demo uses fake accounts.
+Think of it as GitHub for researchers. Work stays private until the team publishes. Each public release can end with one clear “What to check next” question so another student or researcher can help. On Cloudflare, administrators can allow college Google sign-up for `@srmap.edu.in` accounts or require invitations. The local demo uses fake accounts.
 
 ![Findingfold private research room and public library, shown with fictional demo data](docs/preview.png)
 
@@ -41,7 +41,7 @@ Findingfold is not a public Q&A site, issue tracker, or topic marketplace yet.
 | Frontend | HTML, CSS, plain JavaScript |
 | Local app | Node.js 24 with built-in HTTP and SQLite |
 | Cloudflare app | Workers, Durable Objects, static assets |
-| Sign-in | Email + password locally; invited Google Workspace accounts on Cloudflare |
+| Sign-in | Email + password locally; eligible college Google accounts on Cloudflare |
 | Email | Optional Resend delivery from a scheduled Worker |
 | Deployment | Docker Compose + Caddy, or Wrangler |
 
