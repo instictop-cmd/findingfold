@@ -238,7 +238,7 @@ function nav(current) {
   header.replaceChildren(div('wrap mast',
     link(user?'#/desk':'#/library','brand',mark(),'Findingfold'),
     user && h('nav',{'aria-label':'Main'},navlink('desk','#/desk','My projects','grid'),
-      navlink('library','#/library','Library','globe'),
+      navlink('library','#/library','Discover','globe'),
       navlink('contributions','#/contributions','My contributions','chat'),
       navlink('notifications','#/notifications','Notices','bell')),
     div('mast-right',
@@ -647,15 +647,16 @@ function auth(mode, next) {
 }
 
 const releaseFilters={live:'With live releases',none:'No live releases'}
-function catalogQuery(q,stage,offset) {
+function catalogQuery(q,stage,offset,open=false) {
   const params=new URLSearchParams()
+  if(open) params.set('open','1')
   if(q) params.set('q',q)
   if(Object.hasOwn(stages,stage)) params.set('stage',stage)
   if(Object.hasOwn(releaseFilters,stage)) params.set('releases',stage)
   if(offset) params.set('offset',offset)
   return params.size?'?'+params:''
 }
-function catalog({type,endpoint,initial,q,stage,nextOffset}) {
+function catalog({type,endpoint,initial,q,stage,nextOffset,open=false}) {
   const turn=state.serial
   const isDesk=type==='desk'
   let requestNumber=0, items=initial
@@ -666,7 +667,7 @@ function catalog({type,endpoint,initial,q,stage,nextOffset}) {
     const seq=++requestNumber
     more.disabled=true
     try {
-      const data=await request(endpoint+catalogQuery(query,currentStage,nextOffset))
+      const data=await request(endpoint+catalogQuery(query,currentStage,nextOffset,open))
       if (seq!==requestNumber || !results.isConnected || turn!==state.serial) return
       const known=new Set(items.map(item=>item.id))
       items.push(...data[isDesk?'projects':'snapshots'].filter(item=>!known.has(item.id)))
@@ -677,7 +678,7 @@ function catalog({type,endpoint,initial,q,stage,nextOffset}) {
   },'btn small-btn','down')
   const summary=p('kicker')
   summary.setAttribute('role','status')
-  const input=h('input',{type:'search',name:'q',value:q,placeholder:isDesk?'Search projects':'Search releases','aria-label':isDesk?'Search projects':'Search releases',maxlength:180})
+  const input=h('input',{type:'search',name:'q',value:q,placeholder:isDesk?'Search projects':open?'Search open questions':'Search releases','aria-label':isDesk?'Search projects':open?'Search open questions':'Search releases',maxlength:180})
   const options=choices=>Object.entries(choices).map(([key,value])=>h('option',{value:key,selected:key===stage},value))
   const selector=isDesk&&h('select',{name:'filter','aria-label':'Filter projects'},h('option',{value:''},'All projects'),
     h('optgroup',{label:'Publication'},options(releaseFilters)),
@@ -685,13 +686,14 @@ function catalog({type,endpoint,initial,q,stage,nextOffset}) {
   const clear=btn('Clear filters',()=>{input.value='';if(selector)selector.value='';run();input.focus()},'btn small-btn')
   const render=()=>{
     more.hidden=nextOffset==null
-    summary.textContent=count(items.length,isDesk?'project':'release')+(nextOffset==null?'':' shown')
+    summary.textContent=count(items.length,isDesk?'project':open?'question':'release')+(nextOffset==null?'':' shown')
     if (!items.length) {
       const filteredView=!!(query||currentStage)
       results.replaceChildren(filteredView ? empty('search','No matches','Try another search or clear your filters.',clear) :
         isDesk ? empty('book','Start with a question','Create a private project or ask a project owner to add you.') :
+          open ? empty('book','No open questions yet','Authors can invite contributions by adding a next check when publishing.') :
           empty('book','No releases yet','Releases will appear here when project owners publish them.'))
-    } else results.replaceChildren(...items.map(item=>isDesk?projectRow(item):releaseRow(item)))
+    } else results.replaceChildren(...items.map(item=>isDesk?projectRow(item):open?questionRow(item):releaseRow(item)))
   }
   let delay
   async function run() {
@@ -699,8 +701,11 @@ function catalog({type,endpoint,initial,q,stage,nextOffset}) {
     clearTimeout(delay)
     const seq=++requestNumber
     query=input.value.trim()
+    if (!isDesk) results.closest('.catalog').querySelectorAll('.discover-tabs a').forEach((a,i)=>{
+      a.href='#/library'+catalogQuery(query,'',0,i===1)
+    })
     currentStage=selector?.value || ''
-    const suffix=catalogQuery(query,currentStage)
+    const suffix=catalogQuery(query,currentStage,0,open)
     const url=(isDesk?'#/desk':'#/library')+suffix
     history.replaceState(null,'',url)
     state.hash=url
@@ -725,7 +730,11 @@ function catalog({type,endpoint,initial,q,stage,nextOffset}) {
   selector&&selector.addEventListener('change',run)
   const search=h('form',{class:'search',role:'search',onsubmit:e=>{e.preventDefault();run()}},div('search-input',icon('search'),input),selector)
   render()
-  return h('section',{class:'catalog'},div('section-head',!isDesk && heading(state.user?1:2,state.user?libraryLabel():'Published releases'),search),
+  return h('section',{class:'catalog'},div('section-head',!isDesk && heading(state.user?1:2,state.user?'Discover':'Published releases'),search),
+    !isDesk&&h('nav',{class:'discover-tabs','aria-label':'Explore research'},
+      [false,true].map(value=>h('a',{href:'#/library'+catalogQuery(query,'',0,value),
+        'aria-current':value===open?'page':null},value?'Open questions':'All releases'))),
+    open&&p('muted','Find a next step to investigate. Open a release to review the evidence and send the author a private response.'),
     div('list-caption',summary,!isDesk && span('tiny','Published')),results,more)
 }
 function projectRow(project) {
@@ -746,7 +755,12 @@ function releaseRow(release) {
     p('tiny',meta)),
     span('row-date',date(release.publishedAt)),icon('upRight'))
 }
-function library(data,q,locked=false) {
+function questionRow(item) {
+  return link(routeRelease(item.id),'entry',spine(item.id),
+    div('entry-main',heading(state.user?2:3,item.nextCheck),p('',item.title),
+      p('tiny',item.author,' · ',date(item.publishedAt))),icon('right'))
+}
+function library(data,q,locked=false,open=false) {
   const content=[]
   if (!state.user) {
     const google=state.google&&!state.setupRequired
@@ -758,7 +772,7 @@ function library(data,q,locked=false) {
           !state.setupRequired&&link('#/register','text-link',state.openSignup?'Create an account':'Join with a code',icon('upRight')))),
       div('hero-plate',plate())))
   }
-  if (!locked) content.push(catalog({type:'library',endpoint:'/api/snapshots',initial:data.snapshots,nextOffset:data.nextOffset,q}))
+  if (!locked) content.push(catalog({type:'library',endpoint:'/api/snapshots',initial:data.snapshots,nextOffset:data.nextOffset,q,open}))
   setPage(libraryLabel(),...content)
 }
 function stagePill(stage) {
@@ -1635,8 +1649,9 @@ async function route() {
         if (active()) library(null,q,true)
         return
       }
-      const data=await request((isDesk?'/api/projects':'/api/snapshots')+catalogQuery(q,isDesk?stage:''))
-      if (active()) isDesk?desk(data,q,stage):library(data,q)
+      const open=!isDesk&&params.get('open')==='1'
+      const data=await request((isDesk?'/api/projects':'/api/snapshots')+catalogQuery(q,isDesk?stage:'',0,open))
+      if (active()) isDesk?desk(data,q,stage):library(data,q,false,open)
       return
     }
     if (id && /^[a-zA-Z0-9_-]{1,128}$/.test(id)) {

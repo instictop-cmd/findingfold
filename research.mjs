@@ -1052,20 +1052,22 @@ function browse(ctx) {
   // This operational flag changes if an owner pauses the room. The reviewed
   // contents of the frozen release remain unchanged and readable.
   const accepting = `COALESCE(json_extract(content,'$.nextCheck'),'')!=''
-    AND NOT EXISTS (SELECT 1 FROM project_archives a WHERE a.project_id=snapshots.project_id) AS acceptingContributions`;
+    AND NOT EXISTS (SELECT 1 FROM project_archives a WHERE a.project_id=snapshots.project_id)`;
   const typed = row => ({
     ...row, acceptingContributions: Boolean(row.acceptingContributions),
   });
   if (snapshotId) {
-    const row = db.prepare(`SELECT ${snapshotFields}, content, ${accepting} FROM snapshots
+    const row = db.prepare(`SELECT ${snapshotFields}, content, ${accepting} AS acceptingContributions FROM snapshots
       WHERE id=? AND withdrawn_at IS NULL`).get(snapshotId);
     if (!row) ctx.fail(404, 'Snapshot not found.');
     return ok({ snapshot: { ...unpack(typed(row)), ...editionLinks(db,snapshotId) } });
   }
   const { q, offset } = filter(ctx);
   const rows = db.prepare(`SELECT ${snapshotFields}, COALESCE(json_extract(content,'$.nextCheck'),'') AS nextCheck,
-    ${accepting} FROM snapshots
-    WHERE withdrawn_at IS NULL AND instr(lower(title || char(10) || summary || char(10) || author || char(10) || COALESCE(json_extract(content,'$.nextCheck'),'')), lower(?)) > 0
+    ${accepting} AS acceptingContributions FROM snapshots
+    WHERE withdrawn_at IS NULL
+      ${ctx.url.searchParams.get('open') === '1' ? 'AND (' + accepting + ')' : ''}
+      AND instr(lower(title || char(10) || summary || char(10) || author || char(10) || COALESCE(json_extract(content,'$.nextCheck'),'')), lower(?)) > 0
     ORDER BY published_at DESC, id LIMIT 101 OFFSET ?`).all(q, offset);
   return page('snapshots', rows.map(typed), offset);
 }

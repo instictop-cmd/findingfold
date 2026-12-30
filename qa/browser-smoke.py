@@ -40,6 +40,17 @@ try:
     expect(page.get_by_text('Research others can pick up, check, and build on.',exact=True)).to_be_visible()
     expect(page.get_by_text('A protocol for checking shade',exact=True)).to_be_visible()
     page.screenshot(path=str(shots/'library.png'),animations='disabled',full_page=True)
+    page.get_by_role('link',name='Open questions',exact=True).click()
+    search=page.get_by_role('searchbox',name='Search open questions')
+    search.fill('second observer')
+    search.press('Enter')
+    expect(page).to_have_url(re.compile('open=1&q=second'))
+    expect(page.get_by_role('heading',name=re.compile('Have a second observer'))).to_be_visible()
+    page.reload()
+    expect(search).to_have_value('second observer')
+    page.screenshot(path=str(shots/'discover.png'),animations='disabled',full_page=True)
+    page.get_by_role('link',name='All releases',exact=True).click()
+    expect(page.get_by_role('searchbox',name='Search releases')).to_have_value('second observer')
     releases=page.request.get(origin+'/api/snapshots').json()['snapshots']
     release_id=releases[0]['id']
     page.goto(origin+'/#/release/'+release_id)
@@ -168,6 +179,7 @@ try:
     page.get_by_role('dialog').get_by_role('button',name='Archive project').click()
     expect(page.get_by_text('Archived project.',exact=True)).to_be_visible()
     expect(page.get_by_role('button',name='New document')).to_have_count(0)
+    assert page.request.get(origin+'/api/snapshots?open=1').json()['snapshots']==[]
     mobile=browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,device_scale_factor=1,reduced_motion='reduce')
     small=mobile.new_page();small.on('pageerror',lambda e:errors.append(str(e)))
     small.goto(origin)

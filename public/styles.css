@@ -661,3 +661,8 @@ main:has(>.project-head) { padding-top:20px }
   .project-more { display:inline; letter-spacing:.1em }
   .work>.section-head { align-items:center; gap:10px }
 }
+
+.discover-tabs { display:flex; flex-wrap:wrap; gap:0 24px; margin-bottom:16px; border-bottom:1px solid var(--line) }
+.discover-tabs a { display:flex; align-items:center; min-height:46px; color:var(--muted); font-size:.93rem; border-bottom:2px solid transparent }
+.discover-tabs a[aria-current] { color:var(--ink); font-weight:600; border-color:var(--violet) }
+.discover-tabs a:hover { color:var(--violet) }
